@@ -11,9 +11,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { MainTask, Pane } from '../types'
+import { creatureSvg } from './art.mjs'
 import { CAST } from './cast.mjs'
 import type { CastId } from './cast.mjs'
-import type { Fact, Phase, Score, ScoreTask, WorkerKind } from './stage.mjs'
+import { buildStage } from './stage.mjs'
+import type { Fact, Phase, PlayerState, Row, Score, ScoreTask, Stage, WorkerKind } from './stage.mjs'
 
 const PLUGIN = 'the-orca'
 export const PANE = 'the-orca-stage'
@@ -376,6 +378,114 @@ async function noteMainTasks($: EngineInterface, tool: string, input: Record<str
 }
 
 // ---------------------------------------------------------------------------
+// The drawing's words, colors and presses
+
+const ART_PX = 40
+const BAR_PX = 8
+const MAX_ROWS = 40
+const STATE_WORD: Record<PlayerState, string> = { planned: 'planned', playing: 'playing', waiting: 'needs you', done: 'done', failed: 'failed' }
+const STATE_COLOR: Record<PlayerState, string> = { planned: '#888780', playing: '#378add', waiting: '#ef9f27', done: '#1d9e75', failed: '#e24b4a' }
+const STATE_GLYPH: Record<PlayerState, string> = { planned: '○', playing: '♪', waiting: '◆', done: '✓', failed: '✗' }
+const BAR_ORDER: readonly PlayerState[] = ['done', 'failed', 'waiting', 'playing', 'planned']
+const TASK_GLYPH: Record<string, string> = { completed: '☑', in_progress: '▶', pending: '☐' }
+
+type Action = 'go' | 'open' | 'stop'
+const ACTION_LABEL: Record<Action, string> = { go: 'Go there', open: 'Open', stop: 'Stop' }
+
+/** `claude-opus-5-5` → `Opus 5.5`; a Neon model → `Neon`; another Gemini model by its name. */
+const modelLabel = (m?: string): string | undefined => {
+  if (!m) return undefined
+  const c = /(opus|fable|sonnet|haiku)-(\d+)-(\d+)/i.exec(m)
+  if (c?.[1]) return `${c[1].charAt(0).toUpperCase()}${c[1].slice(1).toLowerCase()} ${c[2]}.${c[3]}`
+  if (/neon/i.test(m)) return 'Neon'
+  return m.replace(/^gemini-/i, 'Gemini ')
+}
+
+const ageOf = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.round(s / 60)
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`
+}
+
+const titleOf = (r: Row): string =>
+  `${'  '.repeat(r.depth)}${r.depth ? '↳ ' : ''}${r.state === 'waiting' ? '✋ ' : r.isStalled ? '⚠ ' : ''}${r.taskNo ? `${r.taskNo}. ` : ''}${r.title}`
+
+/** Seat, model, effort, state, then what only some rows have: the session chip with its PR or branch, cost, age. */
+const metaOf = (r: Row, now: number): string =>
+  [
+    CAST[r.cast].name,
+    modelLabel(r.model),
+    r.effort,
+    r.isStalled ? 'quiet 10m+' : STATE_WORD[r.state],
+    r.kind === 'session' && r.id !== 'main' ? 'session' : undefined,
+    r.kind === 'session' ? (r.pr ? `PR #${r.pr}` : r.branch) : undefined,
+    r.costUsd ? `≈$${r.costUsd.toFixed(2)}` : undefined,
+    r.startedAt ? ageOf((r.endedAt ?? now) - r.startedAt) : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+const tallyOf = (s: Stage): string =>
+  [
+    `♪ ${s.counts.playing} playing`,
+    s.counts.waiting ? `✋ ${s.counts.waiting} need you` : undefined,
+    `✓ ${s.counts.accepted}/${s.counts.total}`,
+    s.counts.failed ? `✗ ${s.counts.failed} failed` : undefined,
+    s.costUsd ? `≈$${s.costUsd.toFixed(2)}` : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+/** The few tasks around the one in progress. */
+const windowOf = (tasks: MainTask[], size = 8): MainTask[] => {
+  const at = Math.max(0, tasks.findIndex(t => t.status === 'in_progress'))
+  const from = Math.max(0, Math.min(at - 2, tasks.length - size))
+  return tasks.slice(from, from + size)
+}
+
+const barSvg = (bar: Stage['bar'], width: number): string => {
+  const n = Math.max(1, bar.length)
+  const gap = width / n > 6 ? 2 : 0
+  const w = (width - gap * (n - 1)) / n
+  const rects = bar
+    .map((b, i) => `<rect x="${(i * (w + gap)).toFixed(1)}" y="0" width="${Math.max(1, w).toFixed(1)}" height="${BAR_PX}" rx="2" fill="${STATE_COLOR[b.state]}"/>`)
+    .join('')
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${BAR_PX}" width="${width}" height="${BAR_PX}">${rects}</svg>`
+}
+
+/** What a row offers: none on a plan, a Gemini run or the main session itself. */
+const actionsOf = (r: Row): Action[] => {
+  if (r.id === 'main' || (r.kind !== 'subagent' && r.kind !== 'session')) return []
+  if (r.state === 'waiting') return ['go', 'stop']
+  if (r.state === 'playing') return ['open', 'stop']
+  return ['open']
+}
+
+async function openSession($: EngineInterface, id: string): Promise<void> {
+  for (const target of ['focus', 'split']) {
+    const r = await $.mcp.call('ccd_window', 'open_session_in', { session_id: id, target }).catch(() => undefined)
+    if (r && !r.isError) return
+  }
+  $.ui.toast('Open it from the sidebar: the app did not switch to it.')
+}
+
+async function act($: EngineInterface, a: Action, r: Row): Promise<void> {
+  try {
+    if (a !== 'stop') {
+      if (r.kind === 'session') await openSession($, r.id)
+      else await $.ui.view({ agentId: r.id })
+      return
+    }
+    if (r.kind === 'session') await $.mcp.call('ccd_session_mgmt', 'stop_session', { session_id: r.id })
+    else await $.tool.call({ tool: 'TaskStop', task_id: r.id } as never)
+    $.ui.toast(`Stopping ${r.title}`)
+  } catch {
+    $.ui.toast(`Could not reach ${r.title}`)
+  }
+}
+
+// ---------------------------------------------------------------------------
 
 export const register: Register = (on, options) => {
   autoOpen = (options as { autoOpen?: string } | undefined)?.autoOpen === 'any' ? 'any' : 'flow'
@@ -522,6 +632,129 @@ export const register: Register = (on, options) => {
       // the stage's bookkeeping never gets in a spawn's way
     }
     return started
+  })
+
+  // The stage: the orca's podium, then one row per player, those who need you first.
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const ui = $.ui.resolve(e)
+    const { Box, Text, Button } = ui
+    const Svg = e.surface !== 'terminal' && 'Svg' in ui ? ui.Svg : undefined
+    const score = await read($, scoreAtom)
+    const now = await $.clock.now()
+    const stage = buildStage({ now, score, facts: await read($, factsAtom) })
+    const c = stage.counts
+
+    const buttonsOf = (r: Row) =>
+      actionsOf(r).map(a => (
+        <Button key={`${a}-${r.id}`} label={ACTION_LABEL[a]} plain onPress={() => void act($, a, r)} />
+      ))
+
+    // The minimized pane: the headline and who needs you, nothing more.
+    if (e.props.placement === 'widget') {
+      return (
+        <Box flexDirection="column">
+          <Text wrap="truncate-end">{stage.headline}</Text>
+          {stage.rows
+            .filter(r => r.state === 'waiting')
+            .map(r => (
+              <Box key={`row-${r.id}`} flexDirection="row" gap={1} alignItems="center">
+                <Text wrap="truncate-end">{titleOf(r)}</Text>
+                {buttonsOf(r)}
+              </Box>
+            ))}
+        </Box>
+      )
+    }
+
+    const isRoomy = e.props.placement !== 'inline'
+    const mainTasks = await read($, mainTasksAtom)
+    const shown = stage.rows.slice(0, MAX_ROWS)
+    const orcaState: PlayerState = c.waiting ? 'waiting' : c.playing ? 'playing' : 'done'
+
+    const row = (r: Row) => {
+      const what = r.state === 'waiting' ? (r.waitingFor ? `waits for ${r.waitingFor}` : undefined) : r.doing
+      return (
+        <Box key={`row-${r.id}`} flexDirection="row" gap={1} alignItems="center">
+          {Svg && r.hasArt ? (
+            <Svg source={creatureSvg(r.cast, r.state, ART_PX)} alt={`${CAST[r.cast].name}, ${STATE_WORD[r.state]}`} width={ART_PX} height={ART_PX} />
+          ) : (
+            <Text color={STATE_COLOR[r.state]}>{STATE_GLYPH[r.state]}</Text>
+          )}
+          <Box flexDirection="column" flexGrow={1}>
+            <Text bold={r.state === 'waiting'} color={r.state === 'waiting' ? STATE_COLOR.waiting : undefined} wrap="truncate-end">
+              {titleOf(r)}
+            </Text>
+            <Text dimColor wrap="truncate-end">{metaOf(r, now)}</Text>
+            {isRoomy && what && <Text dimColor wrap="truncate-end">{what}</Text>}
+          </Box>
+          {buttonsOf(r)}
+        </Box>
+      )
+    }
+
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Box flexDirection="row" gap={1} alignItems="center">
+          {Svg && <Svg source={creatureSvg('orca', orcaState, ART_PX)} alt={`The Orca, ${STATE_WORD[orcaState]}`} width={ART_PX} height={ART_PX} />}
+          <Box flexDirection="column" flexGrow={1}>
+            <Text bold wrap="truncate-end">
+              {score ? `${score.title} · ${score.phase}${score.isFinished ? ' · finished' : ''}` : 'The Orca'}
+            </Text>
+            <Text dimColor wrap="truncate-end">{tallyOf(stage)}</Text>
+          </Box>
+        </Box>
+        {mainTasks.length > 0 && (
+          <Box flexDirection="column">
+            <Text dimColor>
+              Main session · {mainTasks.filter(t => t.status === 'completed').length}/{mainTasks.length}
+            </Text>
+            {windowOf(mainTasks).map(t => (
+              <Text dimColor={t.status === 'completed'} wrap="truncate-end">
+                {TASK_GLYPH[t.status] ?? '☐'} {t.content}
+              </Text>
+            ))}
+          </Box>
+        )}
+        {stage.rows.length === 0 && <Text dimColor>Nothing on stage yet: the orca's plan, subagents, side sessions and Gemini runs show up here.</Text>}
+        <Box flexDirection="column" gap={isRoomy ? 1 : 0}>
+          {shown.map(row)}
+        </Box>
+        {stage.rows.length > shown.length && <Text dimColor>+{stage.rows.length - shown.length} more</Text>}
+      </Box>
+    )
+  })
+
+  // The score bar above the prompt: one segment per task, the headline, and the way to the stage.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey) return next(e)
+    const stage = buildStage({ now: await $.clock.now(), score: await read($, scoreAtom), facts: await read($, factsAtom) })
+    const c = stage.counts
+    if (!c.playing && !c.waiting && !c.planned) return next(e)
+    const ui = $.ui.resolve(e)
+    const { Box, Text, Button } = ui
+    const width = Math.max(60, Math.min(240, (e.props.bodyColumns || 60) * 2))
+    const bar =
+      e.surface !== 'terminal' && 'Svg' in ui ? (
+        <ui.Svg source={barSvg(stage.bar, width)} alt={tallyOf(stage)} width={width} height={BAR_PX} />
+      ) : (
+        <Box flexDirection="row">
+          {BAR_ORDER.map(s => {
+            const n = stage.bar.filter(b => b.state === s).length
+            return n ? <Text color={STATE_COLOR[s]}>{'■'.repeat(Math.max(1, Math.round((n / stage.bar.length) * 16)))}</Text> : null
+          })}
+        </Box>
+      )
+    return (
+      <Box flexDirection="row" gap={1} alignItems="center">
+        {bar}
+        <Box flexGrow={1}>
+          <Text color={c.waiting ? STATE_COLOR.waiting : undefined} wrap="truncate-end">
+            {stage.headline}
+          </Text>
+        </Box>
+        <Button key="stage" label="Stage" plain onPress={() => void togglePane($)} />
+      </Box>
+    )
   })
 }
 
