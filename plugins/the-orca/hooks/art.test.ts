@@ -48,7 +48,7 @@ test('creatureSvg is a standalone square picture', () => {
 
 test("every moving prop of a costume has its animation rule in ART_CSS", () => {
   for (const id of Object.keys(CAST) as CastId[]) {
-    const classes = [...creature(id, 'playing').matchAll(/<g class="([a-z0-9]+)"/g)].map(m => m[1])
+    const classes = [...creature(id, 'playing').matchAll(/<g class="([a-z0-9]+)"/g)].map(m => m[1] ?? "")
     for (const prop of classes.filter(c => !['bd', 'la', 'lb'].includes(c))) {
       expect(`${id} ${prop} ${ART_CSS.includes(`.c-${id}.run .${prop}`)}`).toBe(`${id} ${prop} true`)
     }

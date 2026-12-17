@@ -1,7 +1,6 @@
-export type CastId =
-  | 'orca' | 'racer' | 'chef' | 'engineer' | 'detective' | 'astronaut'
-  | 'neon-low' | 'neon-medium' | 'neon-high' | 'neon-xhigh'
-  | 'painter' | 'pirate'
+import type { CastId } from '../types'
+
+export type { CastId }
 
 export const CAST: Record<CastId, { name: string; costume: string; color: string }>
 

@@ -1,4 +1,529 @@
-import type { Register } from 'claude-code'
+// the-orca: gathers what every player is doing and keeps it in $.state, for the stage
+// pane and the score bar to draw. It instruments no worker; every fact comes from what
+// the engine and the app report by themselves:
+//
+// - subagents: `$.agent.list()` (model, effort, parent, cost) and their tool calls;
+// - side sessions: the desktop app's linked sessions (`state`: needs_input, working, ...);
+// - the main session's own waits: its permission dialogs and open questions;
+// - Gemini runs: the status files the runners write under .claude/api-workers;
+// - the plan: the orca's own `score` tool, the one reported input.
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
-// The stage, the score bar and the score tool arrive in the next tasks.
-export const register: Register = () => {}
+import type { MainTask, Pane } from '../types'
+import { CAST } from './cast.mjs'
+import type { CastId } from './cast.mjs'
+import type { Fact, Phase, Score, ScoreTask, WorkerKind } from './stage.mjs'
+
+const PLUGIN = 'the-orca'
+export const PANE = 'the-orca-stage'
+const SCORE_TOOL = `mcp__${PLUGIN}__score`
+const MAX_TASKS = 200
+const MAX_TITLE = 120
+const MAX_FACTS = 300
+const POLL_MS = 2000
+/** A subagent missing from the engine's list this long has ended. */
+const GONE_MS = 4000
+const GEMINI_DIR = '.claude/api-workers'
+const GEMINI_STALE_MS = 15 * 60_000
+const PHASES: readonly Phase[] = ['plan', 'design', 'play', 'review', 'close']
+const KINDS: readonly WorkerKind[] = ['subagent', 'session', 'gemini', 'painter']
+
+const scoreAtom = atom({ plugin: 'the-orca', key: 'score' } as const, null)
+const factsAtom = atom({ plugin: 'the-orca', key: 'facts' } as const, [])
+const mainTasksAtom = atom({ plugin: 'the-orca', key: 'mainTasks' } as const, [])
+const paneAtom = atom({ plugin: 'the-orca', key: 'pane' } as const, { isOpen: false, isClosedByUser: false })
+const nowAtom = atom({ plugin: 'the-orca', key: 'now' } as const, 0)
+
+// ---------------------------------------------------------------------------
+// Small helpers
+
+const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, Math.max(1, max - 1)) + '…' : s)
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+const effortOf = (v: unknown): string | undefined =>
+  typeof v === 'string' ? v.toLowerCase() : typeof v === 'number' ? (v <= 33 ? 'low' : v <= 66 ? 'medium' : 'high') : undefined
+const isLive = (f: Fact): boolean => f.state === 'playing' || f.state === 'waiting'
+
+async function mcpJson($: EngineInterface, server: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
+  const r = await $.mcp.call(server, tool, args)
+  if (r.isError) return undefined
+  const text = r.content.map(b => (b as { text?: string }).text ?? '').join('')
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined // "No other sessions found." and other plain answers
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The score: the orca's plan
+
+type ScoreInput = { title?: unknown; phase?: unknown; tasks?: unknown; accepted?: unknown; finished?: unknown }
+
+const taskOf = (raw: unknown): ScoreTask | undefined => {
+  const t = (raw ?? {}) as Record<string, unknown>
+  const title = str(t.title)
+  if (!title) return undefined
+  const player: CastId = typeof t.player === 'string' && t.player in CAST ? (t.player as CastId) : 'pirate'
+  const kind: WorkerKind = KINDS.includes(t.kind as WorkerKind)
+    ? (t.kind as WorkerKind)
+    : player === 'painter' ? 'painter' : player.startsWith('neon-') ? 'gemini' : 'subagent'
+  const after = Array.isArray(t.after) ? t.after.filter((n): n is number => Number.isInteger(n) && n > 0).slice(0, 20) : []
+  return { title: clip(title, MAX_TITLE), player, kind, ...(after.length ? { after } : {}) }
+}
+
+/** A new title (or any title after a finished flow) starts a new flow; other fields left out keep their value. */
+const mergeScore = (prev: Score | null, input: ScoreInput): { score: Score; isNew: boolean } => {
+  const title = str(input.title)
+  const isNew = !prev || prev.isFinished ? true : title !== undefined && clip(title, MAX_TITLE) !== prev.title
+  let s: Score = isNew || !prev ? { title: clip(title ?? 'Flow', MAX_TITLE), phase: 'plan', tasks: [], accepted: 0, isFinished: false } : { ...prev }
+  if (PHASES.includes(input.phase as Phase)) s = { ...s, phase: input.phase as Phase }
+  if (Array.isArray(input.tasks)) s = { ...s, tasks: input.tasks.slice(0, MAX_TASKS).map(taskOf).filter((t): t is ScoreTask => !!t) }
+  const accepted = num(input.accepted)
+  if (accepted !== undefined) s = { ...s, accepted: Math.max(0, Math.round(accepted)) }
+  if (input.finished === true) s = { ...s, isFinished: true, phase: 'close' }
+  return { score: s, isNew }
+}
+
+// ---------------------------------------------------------------------------
+// The stage pane: opened here, drawn in view.tsx
+
+async function openPane($: EngineInterface): Promise<void> {
+  await update($, paneAtom, p => ({ ...p, isOpen: true }))
+  await $.ui.open({ id: PANE, title: 'Stage' }).catch(() => undefined)
+}
+
+async function togglePane($: EngineInterface): Promise<boolean> {
+  const isOpen = (await $.ui.panes().catch(() => [])).some(p => p.id === PANE)
+  if (isOpen) {
+    await update($, paneAtom, () => ({ isOpen: false, isClosedByUser: true }))
+    await $.ui.close({ id: PANE }).catch(() => undefined)
+    return false
+  }
+  await update($, paneAtom, () => ({ isOpen: true, isClosedByUser: false }))
+  await $.ui.open({ id: PANE, title: 'Stage' }).catch(() => undefined)
+  return true
+}
+
+let autoOpen: 'flow' | 'any' = 'flow'
+
+// ---------------------------------------------------------------------------
+// What each worker is doing, kept outside the state: the poll copies it in.
+
+/** The harness's own bookkeeping says nothing about the work. */
+const QUIET_TOOLS = /^(ToolSearch|TodoWrite|TaskUpdate|TaskCreate|TaskList|TaskGet|SubagentHandback|mcp__the-orca__.*|mcp__ccd_turn__.*)$/
+const activity = new Map<string, { doing?: string; at: number }>()
+
+const doingOf = (tool: string, input: Record<string, unknown>): string => {
+  const what = [input.command, input.file_path, input.path, input.pattern, input.url, input.query, input.description, input.prompt].map(str).find(Boolean)
+  const name = tool.replace(/^mcp__.+?__/, '')
+  return what ? `${name}: ${what.replace(/\s+/g, ' ').slice(0, 60)}` : name
+}
+
+/** Who waits on the person right now: `main`, or a subagent's id, with what for. */
+const waits = new Map<string, string>()
+
+const askedFor = (tool: unknown, input: unknown): string => {
+  const i = (input ?? {}) as Record<string, unknown>
+  const what = str(i.command) ?? str(i.file_path) ?? str(i.url) ?? str(i.path)
+  return clip(`${String(tool ?? 'a tool').replace(/^mcp__/, '')}${what ? ': ' + what.replace(/\s+/g, ' ') : ''}`, MAX_TITLE)
+}
+
+const mainFact = (waitingFor: string, at: number): Fact => ({
+  id: 'main', kind: 'session', title: 'Main session', state: 'waiting', waitingFor, startedAt: at, lastActiveAt: at,
+})
+
+/** Lays the current waits over the facts: the main session's own row, and raised hands on subagents. */
+const withWaits = (facts: Fact[], at: number): Fact[] => {
+  const out = facts
+    .filter(f => f.id !== 'main')
+    .map(f => {
+      if (f.kind !== 'subagent') return f
+      const w = waits.get(f.id)
+      if (w !== undefined && isLive(f)) return { ...f, state: 'waiting' as const, waitingFor: w }
+      if (f.state === 'waiting') return { ...f, state: 'playing' as const, waitingFor: undefined }
+      return f
+    })
+  const main = waits.get('main')
+  const prevMain = facts.find(f => f.id === 'main')
+  return main === undefined ? out : [...out, prevMain?.waitingFor === main ? prevMain : mainFact(main, at)]
+}
+
+async function applyWaits($: EngineInterface): Promise<void> {
+  const at = await $.clock.now()
+  await update($, factsAtom, list => withWaits(list, at))
+}
+
+// ---------------------------------------------------------------------------
+// Subagents: the engine's agent list
+
+type AgentRow = Awaited<ReturnType<EngineInterface['agent']['list']>>[number]
+
+const lastSeen = new Map<string, number>()
+const lastTokens = new Map<string, number>()
+
+const stateOfAgent = (s: string): Fact['state'] =>
+  s === 'completed' || s === 'idle' ? 'done' : s === 'failed' || s === 'killed' ? 'failed' : 'playing'
+
+async function agentFacts($: EngineInterface, at: number, prev: Map<string, Fact>): Promise<Fact[]> {
+  const list = await $.agent.list().catch(() => [] as AgentRow[])
+  const out: Fact[] = []
+  for (const a of list) {
+    lastSeen.set(a.id, at)
+    const p = prev.get(a.id)
+    const state = stateOfAgent(a.status)
+    const moved = lastTokens.has(a.id) && lastTokens.get(a.id) !== a.tokenCount
+    lastTokens.set(a.id, a.tokenCount)
+    const act = activity.get(a.id)
+    out.push({
+      id: a.id,
+      kind: 'subagent',
+      title: clip(a.description || a.type, MAX_TITLE),
+      model: a.model ?? a.lastRequest?.model ?? p?.model,
+      effort: effortOf(a.effort ?? a.lastRequest?.effort) ?? p?.effort,
+      type: a.type,
+      state,
+      doing: act?.doing ?? p?.doing,
+      parentId: a.parentId ?? p?.parentId,
+      startedAt: a.startTime || p?.startedAt || at,
+      endedAt: state === 'done' || state === 'failed' ? (p?.endedAt ?? at) : undefined,
+      lastActiveAt: Math.max(act?.at ?? 0, p?.lastActiveAt ?? 0, moved ? at : 0, a.startTime || 0) || at,
+      costUsd: a.cost?.usd ?? p?.costUsd,
+    })
+  }
+  // An agent the engine no longer lists has ended.
+  const listed = new Set(list.map(a => a.id))
+  for (const f of prev.values()) {
+    if (f.kind !== 'subagent' || !isLive(f) || listed.has(f.id)) continue
+    if (at - (lastSeen.get(f.id) ?? f.startedAt) < GONE_MS) continue
+    out.push({ ...f, state: 'done', waitingFor: undefined, endedAt: f.endedAt ?? at })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// Side sessions: the desktop app's linked sessions
+
+let hostId = ''
+
+type SessionRow = {
+  sessionId: string
+  title?: string
+  name?: string
+  state?: string
+  isRunning?: boolean
+  startedBy?: string
+  branch?: string
+  prNumber?: number
+  lastActivityAt?: string
+}
+
+const sessionInfo = new Map<string, { model?: string; effort?: string; createdAt?: number }>()
+
+const stateOfSession = (r: SessionRow): Fact['state'] =>
+  r.state === 'needs_input' ? 'waiting' : r.state === 'working' ? 'playing' : r.state === 'failed' ? 'failed' : r.isRunning ? 'playing' : 'done'
+
+/** undefined when the app gave no list: the session facts then stay as they were. */
+async function sessionFacts($: EngineInterface, at: number, prev: Map<string, Fact>): Promise<Fact[] | undefined> {
+  if (!hostId) return undefined
+  const rows = (await mcpJson($, 'ccd_session_mgmt', 'list_sessions', { linked: true }).catch(() => undefined)) as SessionRow[] | undefined
+  if (!Array.isArray(rows)) return undefined
+  const byId = new Map(rows.map(r => [r.sessionId, r]))
+  // Ours: started by this session, or by one of ours, at any depth.
+  const isOurs = (r: SessionRow): boolean => {
+    let p = r.startedBy
+    for (let i = 0; p && i < 12; i++) {
+      if (p === hostId) return true
+      p = byId.get(p)?.startedBy
+    }
+    return false
+  }
+  const out: Fact[] = []
+  for (const r of rows.filter(isOurs)) {
+    if (!sessionInfo.has(r.sessionId)) {
+      const s = (await mcpJson($, 'ccd_session_mgmt', 'get_session', { session_id: r.sessionId }).catch(() => undefined)) as
+        | { model?: string; effort?: string; createdAt?: string }
+        | undefined
+      sessionInfo.set(r.sessionId, { model: s?.model, effort: s?.effort, createdAt: s?.createdAt ? Date.parse(s.createdAt) : undefined })
+    }
+    const info = sessionInfo.get(r.sessionId) ?? {}
+    const p = prev.get(r.sessionId)
+    const state = stateOfSession(r)
+    out.push({
+      id: r.sessionId,
+      kind: 'session',
+      title: clip(r.title || r.name || 'session', MAX_TITLE),
+      model: info.model ?? p?.model,
+      effort: effortOf(info.effort) ?? p?.effort,
+      state,
+      waitingFor: state === 'waiting' ? 'an approval or a question in that session' : undefined,
+      parentId: r.startedBy === hostId ? undefined : r.startedBy,
+      startedAt: p?.startedAt ?? info.createdAt ?? at,
+      endedAt: state === 'done' || state === 'failed' ? (p?.endedAt ?? at) : undefined,
+      lastActiveAt: (r.lastActivityAt ? Date.parse(r.lastActivityAt) : NaN) || p?.lastActiveAt || at,
+      branch: r.branch,
+      pr: r.prNumber,
+    })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// Gemini runs: the runners' status files
+
+/** When this session started: status files older than that belong to earlier sessions. */
+let since = 0
+const geminiCache = new Map<string, { mtime: number; w: Record<string, unknown> | null }>()
+
+async function geminiFacts($: EngineInterface, at: number): Promise<Fact[]> {
+  const entries = await $.fs.list(GEMINI_DIR).catch(() => [])
+  const out: Fact[] = []
+  for (const ent of entries) {
+    if (ent.kind !== 'file' || !ent.name.endsWith('.json')) continue
+    let cached = geminiCache.get(ent.name)
+    if (!cached || cached.mtime !== ent.mtimeMs) {
+      let w: Record<string, unknown> | null = null
+      try {
+        w = JSON.parse(String(await $.fs.read(`${GEMINI_DIR}/${ent.name}`))) as Record<string, unknown>
+      } catch {
+        // mid-write or not ours; the next poll reads it again
+      }
+      cached = { mtime: ent.mtimeMs, w }
+      if (w) geminiCache.set(ent.name, cached)
+    }
+    const w = cached.w
+    if (!w || w.provider !== 'gemini' || !str(w.id)) continue
+    const updatedAt = num(w.updatedAt) ?? num(w.startedAt) ?? at
+    if (updatedAt < since) continue
+    const isStale = w.status === 'running' && at - updatedAt > GEMINI_STALE_MS
+    const state: Fact['state'] = isStale || w.status === 'failed' ? 'failed' : w.status === 'done' ? 'done' : 'playing'
+    out.push({
+      id: `gemini:${String(w.id)}`,
+      kind: w.type === 'painter' ? 'painter' : 'gemini',
+      title: clip(str(w.description) ?? String(w.id), MAX_TITLE),
+      model: str(w.model),
+      effort: str(w.effort),
+      state,
+      doing: str(w.stepNote) ? clip(String(w.stepNote), 90) : undefined,
+      startedAt: num(w.startedAt) ?? updatedAt,
+      endedAt: num(w.endedAt) ?? (state === 'playing' ? undefined : updatedAt),
+      lastActiveAt: updatedAt,
+      costUsd: num(w.costUsd),
+    })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// The poll: every source, merged into one list, written only when it changed
+
+async function poll($: EngineInterface): Promise<void> {
+  const at = await $.clock.now()
+  const prev = await read($, factsAtom)
+  const prevById = new Map(prev.map(f => [f.id, f]))
+  const agents = await agentFacts($, at, prevById)
+  const sessions = await sessionFacts($, at, prevById)
+  const gemini = await geminiFacts($, at)
+
+  const next = new Map(prevById)
+  for (const f of [...agents, ...(sessions ?? []), ...gemini]) next.set(f.id, f)
+  if (sessions) {
+    // A side session the app no longer lists (archived, deleted) keeps its last state, ended.
+    const listed = new Set(sessions.map(f => f.id))
+    for (const f of prev) if (f.kind === 'session' && f.id !== 'main' && !listed.has(f.id) && isLive(f)) next.set(f.id, { ...f, state: 'done', waitingFor: undefined, endedAt: at })
+  }
+  const facts = withWaits([...next.values()], at).slice(-MAX_FACTS)
+  if (JSON.stringify(facts) !== JSON.stringify(prev)) await update($, factsAtom, () => facts)
+
+  // One notification per wait of a side session: when it starts waiting, not on every poll.
+  for (const f of facts) {
+    if (f.kind !== 'session' || f.id === 'main' || f.state !== 'waiting' || prevById.get(f.id)?.state === 'waiting') continue
+    await $.ui.notify(`✋ ${f.title} needs you`, { title: 'the-orca', key: `the-orca-wait-${f.id}` }).catch(() => undefined)
+  }
+  if (facts.some(isLive)) await update($, nowAtom, () => at)
+}
+
+// ---------------------------------------------------------------------------
+// The main session's own task list
+
+const MAX_MAIN_TASKS = 50
+
+const tasksOf = (items: unknown): MainTask[] =>
+  (Array.isArray(items) ? items : [])
+    .map(i => i as Record<string, unknown>)
+    .filter(i => str(i.content))
+    .slice(0, MAX_MAIN_TASKS)
+    .map(i => ({ content: clip(String(i.content).trim(), MAX_TITLE), status: str(i.status) ?? 'pending' }))
+
+/** update_plan's step moves: `advance`, or `done` (1-based) plus `start`. */
+const moveTasks = (list: MainTask[], input: Record<string, unknown>): MainTask[] => {
+  if (input.advance === true) {
+    const i = list.findIndex(t => t.status === 'in_progress')
+    const j = list.findIndex((t, k) => k > i && t.status === 'pending')
+    return list.map((t, k) => (k === i ? { ...t, status: 'completed' } : k === j ? { ...t, status: 'in_progress' } : t))
+  }
+  const done = new Set(Array.isArray(input.done) ? input.done.filter((n): n is number => Number.isInteger(n)) : [])
+  const start = num(input.start)
+  return list.map((t, k) => (done.has(k + 1) ? { ...t, status: 'completed' } : start === k + 1 ? { ...t, status: 'in_progress' } : t))
+}
+
+async function noteMainTasks($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<void> {
+  if (tool === 'TodoWrite' && Array.isArray(input.todos)) await update($, mainTasksAtom, () => tasksOf(input.todos))
+  if (tool !== 'mcp__ccd_turn__update_plan') return
+  if (Array.isArray(input.items)) await update($, mainTasksAtom, () => tasksOf(input.items))
+  else await update($, mainTasksAtom, list => moveTasks(list, input))
+}
+
+// ---------------------------------------------------------------------------
+
+export const register: Register = (on, options) => {
+  autoOpen = (options as { autoOpen?: string } | undefined)?.autoOpen === 'any' ? 'any' : 'flow'
+
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    hostId = (await $.env.get('CLAUDE_CODE_HOST_SESSION_ID')) ?? ''
+    since = (await $.session.usage().catch(() => undefined))?.startedAt ?? 0
+    await $.command.register({ name: 'stage', description: "Show or hide the-orca's stage: every player, what it does and who needs you" })
+    await $.tool.register({
+      name: 'score',
+      description:
+        "The orca's score: report the /orca flow's plan to the stage and the score bar. Call it after presenting the plan " +
+        '(title, phase, tasks), each time a task is accepted (accepted), when the phase changes or the plan changes (tasks), ' +
+        'and once at the end with finished: true. Fields left out keep their value; a new title starts a new flow. ' +
+        "Each task's title must equal the Agent description, the session title or the Gemini --title it is run with. " +
+        'For the main session only: a call from a worker is ignored.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Short name of the whole flow, a few words.' },
+          phase: { type: 'string', enum: [...PHASES] },
+          tasks: {
+            type: 'array',
+            maxItems: MAX_TASKS,
+            description: 'The planned tasks in order, numbered from 1.',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'A few words; reused verbatim as the worker title.' },
+                player: { type: 'string', enum: Object.keys(CAST), description: 'The seat that plays it.' },
+                kind: { type: 'string', enum: [...KINDS], description: 'Left out: a subagent, or the Gemini kind for Gemini seats.' },
+                after: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the tasks this one waits for.' },
+              },
+              required: ['title', 'player'],
+            },
+          },
+          accepted: { type: 'integer', minimum: 0, description: 'Tasks accepted after review so far.' },
+          finished: { type: 'boolean', description: 'True once the flow is closed.' },
+        },
+      },
+      isDeferred: false,
+    })
+
+    let isBusy = false
+    $.clock.every(POLL_MS, () => {
+      void (async () => {
+        if (isBusy) return
+        isBusy = true
+        try {
+          await poll($)
+        } catch {
+          // a source that fails this time is asked again at the next poll
+        } finally {
+          isBusy = false
+        }
+      })()
+    })
+
+    // The stage comes back with the session when it was open.
+    if ((await read($, paneAtom)).isOpen) await $.ui.open({ id: PANE, title: 'Stage' }).catch(() => undefined)
+    return started
+  })
+
+  on('command.run', { command: 'stage' }, async $ => {
+    const isOpen = await togglePane($)
+    return { text: isOpen ? 'Stage opened.' : 'Stage closed.' }
+  })
+
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    const closed = await next(e)
+    if (e.origin.kind !== 'unload') await update($, paneAtom, () => ({ isOpen: false, isClosedByUser: true }))
+    return closed
+  })
+
+  // The score is served here, as savvy-progress serves its progress tool: a report never asks for permission.
+  on('tool.call', { tool: SCORE_TOOL }, async ($, e) => {
+    if (e.agentId) return { result: 'ignored: only the main session keeps the score' }
+    const { score, isNew } = mergeScore(await read($, scoreAtom), e as unknown as ScoreInput)
+    await update($, scoreAtom, () => score)
+    if (isNew) {
+      // A new flow starts with a clean stage: players still on it stay.
+      await update($, factsAtom, list => list.filter(isLive))
+      await update($, paneAtom, () => ({ isOpen: true, isClosedByUser: false }))
+      await $.ui.open({ id: PANE, title: 'Stage' }).catch(() => undefined)
+    }
+    return { result: `ok: ${score.title} · ${score.phase} · ${score.accepted}/${score.tasks.length} accepted${score.isFinished ? ' · finished' : ''}` }
+  })
+
+  // Every call: what a worker is doing, the main session's task list, and the end of a wait.
+  on('tool.call', async ($, e, next) => {
+    const input = e as unknown as Record<string, unknown>
+    const at = await $.clock.now()
+    if (e.agentId) activity.set(e.agentId, { doing: QUIET_TOOLS.test(e.tool) ? activity.get(e.agentId)?.doing : doingOf(e.tool, input), at })
+    else await noteMainTasks($, e.tool, input).catch(() => undefined)
+    const result = await next(e)
+    // A call that returns after a dialog means the person answered it.
+    const who = e.agentId ?? 'main'
+    if (waits.delete(who)) await applyWaits($).catch(() => undefined)
+    return result
+  })
+
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    if (e.agentId) return next(e)
+    const question = (e as unknown as { questions?: { question?: string }[] }).questions?.[0]?.question
+    waits.set('main', clip(question?.trim() || 'a question', MAX_TITLE))
+    await applyWaits($).catch(() => undefined)
+    try {
+      return await next(e)
+    } finally {
+      waits.delete('main')
+      await applyWaits($).catch(() => undefined)
+    }
+  })
+
+  on('classic.PermissionRequest', async ($, e, next) => {
+    waits.set(e.agent_id ?? 'main', askedFor(e.tool_name, e.tool_input))
+    await applyWaits($).catch(() => undefined)
+    return next(e)
+  })
+
+  // A new subagent shows at once; with autoOpen "any" it also opens the stage.
+  on('agent.spawn', async ($, e, next) => {
+    const started = await next(e)
+    try {
+      if (started.deny === undefined && started.agentId) {
+        const at = await $.clock.now()
+        const id = started.agentId
+        lastSeen.set(id, at)
+        await update($, factsAtom, list =>
+          list.some(f => f.id === id)
+            ? list
+            : [
+                ...list,
+                {
+                  id, kind: 'subagent', title: clip(e.description || e.subagentType || 'agent', MAX_TITLE), model: started.model,
+                  type: e.subagentType, state: 'playing', parentId: e.parentAgentId, startedAt: at, lastActiveAt: at,
+                } satisfies Fact,
+              ].slice(-MAX_FACTS),
+        )
+        if (autoOpen === 'any' && !(await read($, paneAtom)).isClosedByUser) await openPane($)
+      }
+    } catch {
+      // the stage's bookkeeping never gets in a spawn's way
+    }
+    return started
+  })
+}
+
+// Exported for the tests.
+export const _internal = { mergeScore, taskOf, doingOf, moveTasks, stateOfSession, stateOfAgent }

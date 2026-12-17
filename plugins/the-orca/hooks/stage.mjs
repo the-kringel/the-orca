@@ -9,6 +9,7 @@ export const MAX_ART = 8
 const RANK = { waiting: 0, playing: 1, planned: 2, done: 3, failed: 3 }
 
 function castFor(f, planned) {
+  if (f.id === 'main') return 'orca'
   if (f.kind === 'painter') return 'painter'
   if (f.model) return castOf({ model: f.model, effort: f.effort, type: f.type })
   return planned ?? castOf({ type: f.type })

@@ -15,5 +15,6 @@
   "homepage": "https://github.com/the-kringel/the-orca",
   "repository": "https://github.com/the-kringel/the-orca",
   "license": "MIT",
+  "types": "./types/index.d.ts",
   "keywords": ["orchestration", "subagents", "sessions", "gemini", "mod"]
 }

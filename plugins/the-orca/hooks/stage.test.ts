@@ -128,3 +128,10 @@ test('cost adds up every worker', () => {
   const s = buildStage({ now: NOW, score: null, facts: [fact('a', 'A', { costUsd: 1.25 }), fact('b', 'B', { costUsd: 0.5 }), fact('c', 'C')] })
   expect(s.costUsd).toBe(1.75)
 })
+
+test("the main session's own wait is the orca's row, first on the stage", () => {
+  const main = fact('main', 'Main session', { kind: 'session', model: undefined, effort: undefined, state: 'waiting', waitingFor: 'Bash: git push' })
+  const s = buildStage({ now: NOW, score: score([task('A')]), facts: [fact('a1', 'A'), main] })
+  expect([s.rows[0]?.id, s.rows[0]?.cast, s.rows[0]?.state]).toEqual(['main', 'orca', 'waiting'])
+  expect(s.headline.startsWith('✋ Main session needs you')).toBe(true)
+})
