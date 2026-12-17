@@ -129,9 +129,9 @@ README.md
 
 ## Left to the builder, to settle in spikes first
 
-1. Whether the mod sees the main session's task-list tool calls (`update_plan` in the desktop app, the task tools in the CLI).
-2. Whether the engine lets a mod stop a subagent.
-3. The mod test setup the fork used, so the-orca's tests run the same way.
+1. Whether the mod sees the main session's task-list tool calls (`update_plan` in the desktop app, the task tools in the CLI). `tool.call` fires for every tool the engine runs, MCP tools included; confirmed live in the final check. The podium falls back to the score's phase when no list arrives.
+2. Whether the engine lets a mod stop a subagent: `$.tool.call` can run `TaskStop`, whose `task_id` takes a background agent's id. Confirmed live in the final check; Stop hides itself on a refusal.
+3. The mod test setup: `claude plugin test <dir>` runs `*.test.ts(x)` with `claude-code/testing`; Node runners use `node --test`.
 4. The exact art: creature drawings go to the user as one numbered decision board, per their standing preference.
 
 ## Calls made in the design (the user can overrule)
