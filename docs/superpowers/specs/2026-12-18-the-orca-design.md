@@ -21,7 +21,7 @@ Why now: the user's fork of savvy-flow (diabolic-savvys) grew by many edits to t
 
 ## Non-goals
 
-- No Sonnet or Haiku tiers. Built-in agents that run on them (Explore and others) still show, as stagehands.
+- No Sonnet or Haiku tiers. Built-in agents that run on them (Explore and others) still show, as pirate scouts.
 - No Gemini Hydrogen, Argon or Carbon players. Neon only, plus the painter.
 - No automatic quota-based routing between Claude and Gemini (the fork's savvy-limits). Gemini is chosen by task fit and by the user's request. The Gemini runner still refuses to start when Gemini quota is used up.
 - No limits band, no multiple languages, no API-credit runner (the fork's savvy-api).
@@ -58,27 +58,27 @@ The user chose a fresh start (approach 2).
 
 ### The cast
 
-The theme is an orchestra of sea creatures conducted by an orca. The model sets the section, the effort sets the seat. Creatures are picked from the model and effort a worker actually runs on, so a subagent and a side session on the same rung look the same.
+The theme is an orchestra of Pixel Clawds (the clay Claude crab of the original savvy-progress) conducted by an orca: every seat is Clawd in a costume, the Claude section in the original costumes, the Neon section in the fork's raver outfits. The model sets the section, the effort sets the costume. Costumes are picked from the model and effort a worker actually runs on, so a subagent and a side session on the same rung look the same.
 
 | Rung | Model / effort | Agent | Creature | Use for |
 |---|---|---|---|---|
-| 1 | Opus 5.5 / low | `krill` | Triangle Krill | Mechanical edits, renames, config, running builds and tests |
-| 2 | Opus 5.5 / medium | `seal` | Cello Seal | **Default.** Standard features, bugs with a known cause, a few files with clear requirements |
-| 3 | Opus 5.5 / high | `seahorse` | Harp Seahorse | **Only on a named trigger** (below) |
-| 4 | Opus 5.5 / xhigh | `walrus` | Double-bass Walrus | Exception: after the Seahorse failed, or on request |
-| 5 | Fable 5.2 / high | `narwhal` | Narwhal Concertmaster | Exception: after the Walrus failed, or on request; delegated design features on request |
-| G1–G4 | Gemini Neon low / medium / high / xhigh | runner | The Glow Section: Theremin Jelly, Synth Jelly, Keytar Squid, Laser Lanternfish | Design built to a direction the orca set, read-only second-opinion reviews, file edits with no commands (or scoped commands from a project profile), and whenever the user names Gemini |
-| P | Antigravity image generator | runner | Blob Ross, an afro'd octopus painting the backdrop with eight brushes | Every task that makes images |
-| – | anything else (Explore, Plan, Sonnet, Haiku, unknown) | – | Stagehand Crab | Shown with its real model and effort |
+| 1 | Opus 5.5 / low | `racer` | Racer | Mechanical edits, renames, config, running builds and tests |
+| 2 | Opus 5.5 / medium | `chef` | Chef | **Default.** Standard features, bugs with a known cause, a few files with clear requirements |
+| 3 | Opus 5.5 / high | `engineer` | Engineer | **Only on a named trigger** (below) |
+| 4 | Opus 5.5 / xhigh | `detective` | Detective | Exception: after the Engineer failed, or on request |
+| 5 | Fable 5.2 / high | `astronaut` | Astronaut | Exception: after the Detective failed, or on request; delegated design features on request |
+| G1–G4 | Gemini Neon low / medium / high / xhigh | runner | The Glow Section: Glowstick Kid, Acid Raver, Vinyl DJ, Laser Boss | Design built to a direction the orca set, read-only second-opinion reviews, file edits with no commands (or scoped commands from a project profile), and whenever the user names Gemini |
+| P | Antigravity image generator | runner | Blob Ross, Clawd with an afro, a palette and a brush | Every task that makes images |
+| – | anything else (Explore, Plan, Sonnet, Haiku, unknown) | – | Pirate Scout | Shown with its real model and effort |
 | – | the main session | – | The Orca, on the podium | – |
 
-Seahorse triggers (kept from the fork's measured retune): an invariant across files or releases (save format, public API, migration); concurrency, ordering or timing; a refactor across several modules; security or data-loss risk; a bug whose cause is unclear (investigation, followed by a Seal fix).
+Engineer triggers (kept from the fork's measured retune): an invariant across files or releases (save format, public API, migration); concurrency, ordering or timing; a refactor across several modules; security or data-loss risk; a bug whose cause is unclear (investigation, followed by a Chef fix).
 
-Escalation goes one rung at a time: Krill → Seal → Seahorse → Walrus → Narwhal. Two return rounds per task, then re-plan or ask. Gemini returns once with `resume`, then moves to Claude (Seal for code, Seahorse for hard work). Testing is a role, not a rung: an independent test pass runs on the Seal with a tester brief and never fixes product code.
+Escalation goes one rung at a time: Racer → Chef → Engineer → Detective → Astronaut. Two return rounds per task, then re-plan or ask. Gemini returns once with `resume`, then moves to Claude (Chef for code, Engineer for hard work). Testing is a role, not a rung: an independent test pass runs on the Chef with a tester brief and never fixes product code.
 
 ### The `/orca` playbook
 
-Sections, in the original savvy-flow's order and spirit: preconditions; understand and plan; new project (spec and plan files before delegating); design decisions stay with the orca; the cast and the rungs; delegate (subagent or session); Gemini; adversarial review; close. Kept from the fork because they proved themselves: Seahorse only on a trigger, one-rung escalation, "a session for each deliverable, a subagent for each question", session model and effort never above the main session's, at most 4 sessions and 2 Gemini workers running at once, one writer per set of files (worktrees for sessions that write code), one line per event in the main chat, questions forwarded with the user's own words, cleanup after a session's pull request is merged.
+Sections, in the original savvy-flow's order and spirit: preconditions; understand and plan; new project (spec and plan files before delegating); design decisions stay with the orca; the cast and the rungs; delegate (subagent or session); Gemini; adversarial review; close. Kept from the fork because they proved themselves: Engineer only on a trigger, one-rung escalation, "a session for each deliverable, a subagent for each question", session model and effort never above the main session's, at most 4 sessions and 2 Gemini workers running at once, one writer per set of files (worktrees for sessions that write code), one line per event in the main chat, questions forwarded with the user's own words, cleanup after a session's pull request is merged.
 
 The orca reports its plan with one tool, `score` (registered by the mod), at three moments: after presenting the plan (title and tasks, each with its player, kind and dependencies), each time a task is accepted, and at close. The orchestrator follows its own playbook reliably; workers report nothing.
 
@@ -120,7 +120,7 @@ One plugin in a marketplace repository:
 plugins/the-orca/
   .claude-plugin/plugin.json
   skills/orca/SKILL.md        the playbook (/the-orca:orca <task>)
-  agents/                     krill, seal, seahorse, walrus, narwhal
+  agents/                     racer, chef, engineer, detective, astronaut
   hooks/                      the mod: stage, score bar, score tool, cast art
   bin/, lib/                  Gemini Neon worker and painter runners
 docs/                         README art and the cast lineup

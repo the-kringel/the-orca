@@ -1,8 +1,8 @@
 export type CastId =
-  | 'orca' | 'krill' | 'seal' | 'seahorse' | 'walrus' | 'narwhal'
+  | 'orca' | 'racer' | 'chef' | 'engineer' | 'detective' | 'astronaut'
   | 'neon-low' | 'neon-medium' | 'neon-high' | 'neon-xhigh'
-  | 'painter' | 'crab'
+  | 'painter' | 'pirate'
 
-export const CAST: Record<CastId, { name: string; instrument: string; color: string }>
+export const CAST: Record<CastId, { name: string; costume: string; color: string }>
 
 export function castOf(w?: { model?: string; effort?: string; type?: string; isPainter?: boolean }): CastId

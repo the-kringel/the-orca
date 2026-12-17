@@ -28,20 +28,29 @@ test('a full stage of eight creatures stays within 60 KB and each carries the sh
 })
 
 test('states show: a raised hand while waiting, a bow when done, a broken string when failed', () => {
-  expect(creature('seal', 'waiting').includes('data-hand')).toBe(true)
-  expect(creature('seal', 'done').includes('data-bow')).toBe(true)
-  expect(creature('seal', 'failed').includes('data-broken')).toBe(true)
-  expect(creature('seal', 'playing').includes('data-hand')).toBe(false)
+  expect(creature('chef', 'waiting').includes('data-hand')).toBe(true)
+  expect(creature('chef', 'done').includes('data-bow')).toBe(true)
+  expect(creature('chef', 'failed').includes('data-broken')).toBe(true)
+  expect(creature('chef', 'playing').includes('data-hand')).toBe(false)
 })
 
-test('only a playing creature animates its instrument; a planned one sits dimmed', () => {
-  expect(/class="[^"]*\brun\b/.test(creature('krill', 'playing'))).toBe(true)
-  expect(/class="[^"]*\brun\b/.test(creature('krill', 'done'))).toBe(false)
-  expect(creature('krill', 'planned').includes('opacity=".4"')).toBe(true)
+test('only a playing creature animates its costume; a planned one sits dimmed', () => {
+  expect(/class="[^"]*\brun\b/.test(creature('racer', 'playing'))).toBe(true)
+  expect(/class="[^"]*\brun\b/.test(creature('racer', 'done'))).toBe(false)
+  expect(creature('racer', 'planned').includes('opacity=".4"')).toBe(true)
 })
 
 test('creatureSvg is a standalone square picture', () => {
   const s = creatureSvg('orca', 'playing', 64)
   expect(s.startsWith('<svg')).toBe(true)
   expect(s.includes('width="64"') && s.includes('height="64"')).toBe(true)
+})
+
+test("every moving prop of a costume has its animation rule in ART_CSS", () => {
+  for (const id of Object.keys(CAST) as CastId[]) {
+    const classes = [...creature(id, 'playing').matchAll(/<g class="([a-z0-9]+)"/g)].map(m => m[1])
+    for (const prop of classes.filter(c => !['bd', 'la', 'lb'].includes(c))) {
+      expect(`${id} ${prop} ${ART_CSS.includes(`.c-${id}.run .${prop}`)}`).toBe(`${id} ${prop} true`)
+    }
+  }
 })

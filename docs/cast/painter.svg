@@ -1,20 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="64" height="64"><style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -1 30 30" width="64" height="64"><style>
 g{transform-box:fill-box}
-.run>path,.run>g:not(.nt){animation:o-bob 1s steps(2) infinite}
-.run .pr{animation:o-tap .5s steps(2) infinite}
-.c-orca.run .pr{transform-origin:0 100%;animation:o-wave .5s ease-in-out infinite}
-.c-seal.run .pr,.c-walrus.run .pr{animation:o-saw .5s ease-in-out infinite}
-.c-narwhal.run .pr{animation:o-saw .5s ease-in-out infinite}
-.c-seahorse.run .pr,.c-neon-medium.run .pr,.c-neon-xhigh.run .pr{animation:o-blink .5s steps(1) infinite}
-.c-neon-low.run .pr{animation:o-blink .25s steps(1) infinite}
-.run .sp{animation:o-blink .5s steps(1) infinite}
-.run .nt{animation:o-rise 1s linear infinite}
-.hd{transform-origin:50% 100%;animation:o-wave .5s ease-in-out infinite}
-@keyframes o-bob{50%{transform:translateY(1px)}}
-@keyframes o-tap{50%{transform:translateY(1px)}}
-@keyframes o-saw{0%,100%{transform:translateX(-1px)}50%{transform:translateX(1px)}}
-@keyframes o-wave{0%,100%{transform:rotate(-12deg)}50%{transform:rotate(12deg)}}
-@keyframes o-blink{50%{opacity:.2}}
-@keyframes o-rise{0%{transform:translateY(4px);opacity:0}30%{opacity:1}100%{transform:translateY(-2px);opacity:0}}
+.run .la{animation:st .5s steps(1) infinite}.run .lb{animation:st .5s steps(1) infinite -.25s}
+.run .bd{animation:bob .5s steps(1) infinite -.125s}
+@keyframes st{50%{transform:translateY(-1px)}}@keyframes bob{50%{transform:translateY(1px)}}@keyframes blink{50%{opacity:.15}}
+.c-astronaut.run{animation:float 1s ease-in-out infinite}
+.c-astronaut.run .la,.c-astronaut.run .lb,.c-astronaut.run .bd{animation:none}
+.c-astronaut.run .ant{animation:blink 1s steps(1) infinite}.c-astronaut.run .star{animation:blink .5s steps(1) infinite -.25s}
+@keyframes float{50%{transform:translateY(-2px)}}
+.c-detective.run .it{animation:scan 1s steps(1) infinite}.c-detective.run .gl{animation:blink 1s steps(1) infinite -.5s}
+@keyframes scan{25%{transform:translate(-1px,1px)}50%{transform:translate(-2px,2px)}75%{transform:translate(-1px,1px)}}
+.c-engineer.run .it{transform-origin:100% 100%;animation:twist .5s ease-in-out infinite}
+@keyframes twist{50%{transform:rotate(-35deg)}}
+.c-chef.run .pan{transform-origin:0 50%;animation:tilt 1s ease-in-out infinite}
+.c-chef.run .egg{animation:flip 1s ease-in-out infinite}
+@keyframes tilt{20%,40%{transform:rotate(-12deg)}}@keyframes flip{30%{transform:translateY(-5px) scaleY(-1)}60%{transform:translateY(0)}}
+.c-racer.run .la{animation-duration:.25s}.c-racer.run .lb{animation-duration:.25s;animation-delay:-.125s}
+.c-racer.run .flag{transform-origin:0 50%;animation:wave .25s steps(1) infinite}
+@keyframes wave{50%{transform:skewY(-12deg) scaleX(.85)}}
+.c-pirate.run .it{transform-origin:50% 100%;animation:fence .5s ease-in-out infinite}
+@keyframes fence{50%{transform:rotate(25deg)}}
+.c-orca.run .pr{transform-origin:0 100%;animation:baton .5s ease-in-out infinite}
+.c-painter.run .pr{transform-origin:0 100%;animation:baton 1s ease-in-out infinite}
+@keyframes baton{0%,100%{transform:rotate(-14deg)}50%{transform:rotate(14deg)}}
+.c-neon-low .it{filter:drop-shadow(0 0 1px #B6FF00)}.c-neon-medium .it{filter:drop-shadow(0 0 1px #00F0FF)}.c-neon-medium .i2{filter:drop-shadow(0 0 1px #FF2BD6)}.c-neon-high .it{filter:drop-shadow(0 0 1px #00F0FF)}.c-neon-xhigh .lz{filter:drop-shadow(0 0 1px #fff)}
+.c-neon-low.run .it,.c-neon-medium.run .it{transform-origin:50% 100%;animation:nwave .5s ease-in-out infinite}
+.c-neon-medium.run .i2{transform-origin:50% 100%;animation:nwave .5s ease-in-out infinite -.25s}
+.c-neon-high.run .it{transform-origin:50% 50%;animation:nspin 1s linear infinite}
+.c-neon-xhigh.run .lz{animation:blink .5s steps(1) infinite}
+.c-neon-xhigh.run .eq{transform-origin:50% 100%;animation:neq .5s steps(1) infinite}
+@keyframes nwave{0%,100%{transform:rotate(-16deg)}50%{transform:rotate(16deg)}}
+@keyframes nspin{to{transform:rotate(360deg)}}@keyframes neq{50%{transform:scaleY(.55)}}
+.hd{transform-origin:50% 100%;animation:hwave .5s ease-in-out infinite}
+@keyframes hwave{0%,100%{transform:rotate(-12deg)}50%{transform:rotate(12deg)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
-</style><g class="c-painter run" shape-rendering="crispEdges"><path fill="#4a2c1a" d="M3 0h6v1h-6zM2 1h8v1h-8zM1 2h10v1h-10zM1 3h10v1h-10zM1 4h2v1h-2zM10 4h1v1h-1z"/><path fill="#efe6cc" d="M16 3h8v1h-8zM16 4h1v1h-1zM23 4h1v1h-1zM16 5h1v1h-1zM23 5h1v1h-1zM16 6h1v1h-1zM23 6h1v1h-1zM16 7h1v1h-1zM23 7h1v1h-1zM16 8h1v1h-1zM23 8h1v1h-1zM16 9h1v1h-1zM23 9h1v1h-1zM16 10h8v1h-8z"/><path fill="#c77dff" d="M3 4h7v1h-7zM2 5h10v1h-10zM2 6h2v1h-2zM5 6h4v1h-4zM10 6h2v1h-2zM2 7h10v1h-10zM2 8h3v1h-3zM9 8h3v1h-3zM3 9h8v1h-8zM3 10h8v1h-8zM2 11h1v1h-1zM4 11h1v1h-1zM6 11h1v1h-1zM8 11h1v1h-1zM10 11h1v1h-1zM12 11h1v1h-1zM1 12h1v1h-1zM4 12h1v1h-1zM6 12h1v1h-1zM9 12h1v1h-1zM12 12h1v1h-1zM4 13h1v1h-1zM7 13h1v1h-1zM11 13h1v1h-1zM6 14h1v1h-1zM11 14h1v1h-1zM7 15h1v1h-1zM11 15h1v1h-1zM8 16h1v1h-1zM12 16h1v1h-1z"/><path fill="#8ecae6" d="M17 4h6v1h-6zM17 5h2v1h-2zM20 5h3v1h-3zM17 6h1v1h-1zM21 6h2v1h-2zM17 8h2v1h-2zM20 8h3v1h-3z"/><path fill="#2d9d5a" d="M19 5h1v1h-1zM18 6h3v1h-3zM17 7h5v1h-5z"/><path fill="#1f1e1d" d="M4 6h1v1h-1zM9 6h1v1h-1z"/><path fill="#ffffff" d="M5 8h4v1h-4z"/><path fill="#7a4a1e" d="M19 8h1v1h-1z"/><path fill="#7cc36a" d="M17 9h6v1h-6z"/><path fill="#8b5a2b" d="M18 11h1v1h-1zM21 11h1v1h-1zM17 12h1v1h-1zM22 12h1v1h-1z"/><path fill="#d9b27c" d="M0 13h2v1h-2zM0 14h2v1h-2zM0 15h1v1h-1zM2 15h2v1h-2zM1 16h2v1h-2z"/><path fill="#e63946" d="M2 14h1v1h-1z"/><path fill="#ffd166" d="M1 15h1v1h-1z"/><g class="pr"><path fill="#8b5a2b" d="M13 12h1v1h-1zM14 13h1v1h-1z"/><path fill="#3a86ff" d="M15 13h1v1h-1z"/></g><g class="nt"><path fill="#9b4fd6" d="M2 0h2v1h-2zM2 1h1v1h-1zM4 1h1v1h-1zM2 2h1v1h-1zM1 3h2v1h-2zM0 4h3v1h-3zM1 5h1v1h-1z"/></g></g></svg>
+</style><g class="c-painter run" shape-rendering="crispEdges"><g class="bd"><path fill="#D97757" d="M7 10h16v2h-16zM7 12h2v2h-2zM11 12h8v2h-8zM21 12h2v2h-2zM3 14h20v1h-20zM3 15h7v1h-7zM12 15h1v1h-1zM19 15h1v1h-1zM22 15h1v2h-1zM3 16h6v1h-6zM3 17h7v1h-7zM21 17h2v1h-2zM7 18h5v1h-5zM19 18h4v1h-4zM7 19h16v3h-16z"/><path fill="#1F1E1D" d="M9 12h2v2h-2zM19 12h2v2h-2z"/><path fill="#5b3a24" d="M10 0h10v1h-10zM8 1h14v1h-14zM7 2h4v1h-4zM12 2h6v1h-6zM19 2h4v1h-4zM6 3h18v1h-18zM5 4h3v1h-3zM9 4h5v1h-5zM15 4h6v1h-6zM22 4h3v1h-3zM5 5h20v1h-20zM5 6h6v1h-6zM12 6h7v1h-7zM20 6h5v1h-5zM5 7h20v1h-20zM5 8h2v2h-2zM23 8h2v2h-2zM5 10h1v1h-1zM24 10h1v1h-1zM10 15h2v1h-2zM13 15h6v1h-6zM20 15h2v1h-2zM9 16h13v1h-13zM10 17h11v1h-11zM12 18h7v1h-7z"/><path fill="#7a5236" d="M11 2h1v1h-1zM18 2h1v1h-1zM8 4h1v1h-1zM14 4h1v1h-1zM21 4h1v1h-1zM11 6h1v1h-1zM19 6h1v1h-1z"/><path fill="#d9b27c" d="M1 18h6v1h-6zM0 19h1v1h-1zM2 19h1v1h-1zM4 19h1v1h-1zM6 19h1v1h-1zM0 20h2v1h-2zM3 20h4v1h-4zM1 21h5v1h-5z"/><path fill="#e63946" d="M1 19h1v1h-1z"/><path fill="#ffd166" d="M3 19h1v1h-1z"/><path fill="#3a86ff" d="M5 19h1v1h-1z"/><path fill="#2d9d5a" d="M2 20h1v1h-1z"/><g class="pr"><path fill="#D97757" d="M23 10h4v4h-4z"/><path fill="#3a86ff" d="M28 2h2v1h-2zM28 3h1v1h-1z"/><path fill="#8b5a2b" d="M27 4h1v2h-1zM26 6h1v3h-1z"/></g></g><g class="la"><path fill="#D97757" d="M7 22h2v4h-2zM17 22h2v4h-2z"/></g><g class="lb"><path fill="#D97757" d="M11 22h2v4h-2zM21 22h2v4h-2z"/></g></g></svg>

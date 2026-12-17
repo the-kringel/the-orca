@@ -7,15 +7,15 @@ const NOW = Date.parse('2026-12-18T12:00:00Z')
 const MIN = 60_000
 
 const score = (tasks: ScoreTask[], accepted = 0): Score => ({ title: 'Flow', phase: 'play', tasks, accepted, isFinished: false })
-const task = (title: string, player: ScoreTask['player'] = 'seal', kind: ScoreTask['kind'] = 'subagent'): ScoreTask => ({ title, player, kind })
+const task = (title: string, player: ScoreTask['player'] = 'chef', kind: ScoreTask['kind'] = 'subagent'): ScoreTask => ({ title, player, kind })
 const fact = (id: string, title: string, over: Partial<Fact> = {}): Fact => ({
   id, kind: 'subagent', title, model: 'claude-opus-5-5', effort: 'medium', state: 'playing',
   startedAt: NOW - 5 * MIN, lastActiveAt: NOW - MIN, ...over,
 })
 
 test('planned tasks with no worker yet sit greyed in their seats, numbered from 1', () => {
-  const s = buildStage({ now: NOW, score: score([task('A', 'krill'), task('B', 'narwhal')]), facts: [] })
-  expect(s.rows.map(r => [r.title, r.state, r.cast, r.taskNo])).toEqual([['A', 'planned', 'krill', 1], ['B', 'planned', 'narwhal', 2]])
+  const s = buildStage({ now: NOW, score: score([task('A', 'racer'), task('B', 'astronaut')]), facts: [] })
+  expect(s.rows.map(r => [r.title, r.state, r.cast, r.taskNo])).toEqual([['A', 'planned', 'racer', 1], ['B', 'planned', 'astronaut', 2]])
 })
 
 test('a worker whose title matches a task fills that seat instead of adding a row', () => {
@@ -36,15 +36,15 @@ test('a return round reuses the title: the newer run decides the state, still on
 test('the creature comes from the model the worker runs on, the plan only fills in when no model is known', () => {
   const s = buildStage({
     now: NOW,
-    score: score([task('A', 'seal'), task('B', 'seahorse', 'session')]),
+    score: score([task('A', 'chef'), task('B', 'engineer', 'session')]),
     facts: [fact('a', 'A', { effort: 'low' }), fact('b', 'B', { kind: 'session', model: undefined, effort: undefined })],
   })
-  expect(s.rows.map(r => [r.title, r.cast])).toEqual([['A', 'krill'], ['B', 'seahorse']])
+  expect(s.rows.map(r => [r.title, r.cast])).toEqual([['A', 'racer'], ['B', 'engineer']])
 })
 
-test('a worker nobody planned still shows, an Explore agent as a stagehand crab', () => {
+test('a worker nobody planned still shows, an Explore agent as a pirate scout', () => {
   const s = buildStage({ now: NOW, score: null, facts: [fact('x', 'Find callers', { type: 'Explore', model: 'claude-haiku-5-5' })] })
-  expect(s.rows.map(r => [r.title, r.cast, r.kind])).toEqual([['Find callers', 'crab', 'subagent']])
+  expect(s.rows.map(r => [r.title, r.cast, r.kind])).toEqual([['Find callers', 'pirate', 'subagent']])
 })
 
 test('a painter run is Blob Ross', () => {
