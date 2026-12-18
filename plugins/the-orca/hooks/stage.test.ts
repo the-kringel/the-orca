@@ -98,13 +98,26 @@ test('the bar has one segment per planned task in plan order, then one per unpla
   expect(s.bar).toEqual([{ state: 'planned', title: 'A' }, { state: 'done', title: 'B' }, { state: 'playing', title: 'Extra' }])
 })
 
-test('counts: total is planned tasks plus unplanned workers, accepted comes from the score', () => {
+test('counts: total is the plan\'s tasks, unplanned workers and the main session\'s wait aside; accepted comes from the score', () => {
+  const main = fact('main', 'Main session', { kind: 'session', state: 'waiting', waitingFor: 'a question' })
   const s = buildStage({
     now: NOW,
     score: score([task('A'), task('B'), task('C')], 1),
-    facts: [fact('a', 'A', { state: 'done', endedAt: NOW }), fact('x', 'Extra'), fact('w', 'B', { state: 'waiting' })],
+    facts: [fact('a', 'A', { state: 'done', endedAt: NOW }), fact('x', 'Extra', { type: 'Explore' }), fact('w', 'B', { state: 'waiting' }), main],
   })
-  expect(s.counts).toEqual({ playing: 1, waiting: 1, done: 1, failed: 0, planned: 1, total: 4, accepted: 1 })
+  expect(s.counts).toEqual({ playing: 1, waiting: 2, done: 1, failed: 0, planned: 1, total: 3, accepted: 1 })
+  expect(s.headline).toBe('✋ B needs you +1 · ♪ 1 playing · ✓ 1/3')
+})
+
+test('accepted never reads past the plan: a count above the task list stops at its length', () => {
+  const s = buildStage({ now: NOW, score: score([task('A'), task('B')], 5), facts: [] })
+  expect([s.counts.accepted, s.counts.total]).toEqual([2, 2])
+})
+
+test("with no plan the total counts the workers, not the main session's wait", () => {
+  const main = fact('main', 'Main session', { kind: 'session', state: 'waiting', waitingFor: 'a question' })
+  const s = buildStage({ now: NOW, score: null, facts: [fact('a', 'A', { state: 'done', endedAt: NOW }), main] })
+  expect([s.counts.accepted, s.counts.total]).toEqual([1, 1])
 })
 
 test('with no score, accepted counts the finished workers', () => {

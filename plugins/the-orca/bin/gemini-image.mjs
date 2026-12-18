@@ -12,7 +12,9 @@
 //   node gemini-image.mjs -p "three icon variations" -n 3 -o icons/ --title "Draw the icons"
 //
 // This is the-orca's painter, Blob Ross: while it paints it keeps
-// .claude/api-workers/<id>.json current (type "painter") so the stage can draw it.
+// <--cwd>/.claude/api-workers/<id>.json current (type "painter") so the stage can draw it.
+// The stage looks in the session's working directory, so pass that as --cwd; without it the
+// status goes under the current folder, which a `cd` into an output folder hides from the stage.
 // When Gemini has no image capacity (HTTP 503), it waits and retries (--retries, default 2,
 // --retry-wait seconds, default 120). There is no other image provider: --fallback takes
 // only none.
@@ -43,7 +45,7 @@ const BRAIN = () => join(process.env.AGY_HOME || join(homedir(), '.gemini', 'ant
 const HELP = `Usage: node gemini-image.mjs -p PROMPT [-i IMG ...] [-o FILE|DIR] [-n 1-4]
        [--aspect square|landscape|portrait|wide|tall] [--transparent]
        [--model ${DEFAULT_MODEL}] [--timeout SECONDS] [--retries 0-5] [--retry-wait SECONDS]
-       [--title TEXT] [--fallback none] [--dry-run]`
+       [--title TEXT] [--cwd DIR] [--fallback none] [--dry-run]`
 
 export function parseCli(argv) {
   const a = { n: 1, inputs: [], timeout: 600, transparent: false, dryRun: false, fallback: 'none', model: DEFAULT_MODEL, retries: 2, retryWait: 120 }
@@ -62,6 +64,7 @@ export function parseCli(argv) {
       case '--timeout': a.timeout = Number.parseInt(next(), 10); break
       case '--fallback': a.fallback = next(); break
       case '--title': a.title = next(); break
+      case '--cwd': a.cwd = next(); break
       case '--retries': a.retries = Number.parseInt(next(), 10); break
       case '--retry-wait': a.retryWait = Number.parseInt(next(), 10); break
       case '--transparent': a.transparent = true; break
@@ -247,6 +250,9 @@ async function viaGemini(a) {
   }
 }
 
+// Where the stage looks for the painter's row: --cwd (the session's working directory), else here.
+export const statusRoot = (a, cwd = process.cwd()) => resolve(cwd, a.cwd ?? '.')
+
 // The painter's row on the stage, beside the Neon workers' rows. A status row never stops a painting.
 export function writeStatus(cwd, row) {
   const written = { ...row, updatedAt: Date.now() }
@@ -277,7 +283,7 @@ async function main() {
     id: `paint-${stamp()}-${randomBytes(3).toString('hex')}`, provider: 'gemini', type: 'painter',
     description: (a.title ?? a.prompt).trim().slice(0, 120), model: 'Nano Banana 2', status: 'running', startedAt: Date.now(), stepNote: 'painting',
   }
-  const save = patch => writeStatus(process.cwd(), Object.assign(row, patch))
+  const save = patch => writeStatus(statusRoot(a), Object.assign(row, patch))
   save({})
   // The stage marks a row with no update for 15 minutes as failed; retries can take longer.
   const heartbeat = setInterval(() => save({}), 30_000)

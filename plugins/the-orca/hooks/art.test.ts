@@ -28,9 +28,11 @@ test('a full stage of eight creatures stays within 60 KB and each carries the sh
   for (const s of svgs) expect(s.split(ART_CSS).length).toBe(2)
 })
 
-test('states show: a raised hand while waiting, a bow when done, a broken string when failed', () => {
+test('states show: a raised hand while waiting, a tick when done, a broken string when failed', () => {
   expect(creature('chef', 'waiting').includes('data-hand')).toBe(true)
-  expect(creature('chef', 'done').includes('data-bow')).toBe(true)
+  expect(creature('chef', 'done').includes('data-check')).toBe(true)
+  expect(creature('chef', 'done').includes('transform=')).toBe(false)
+  expect(creature('chef', 'playing').includes('data-check')).toBe(false)
   expect(creature('chef', 'failed').includes('data-broken')).toBe(true)
   expect(creature('chef', 'playing').includes('data-hand')).toBe(false)
 })
@@ -142,11 +144,11 @@ test('the curtain call shows the players in the order given: the newest finisher
   expect(order.slice(4).some(c => svg.includes(`class="c-${c}"`))).toBe(false)
 })
 
-test('before the first player starts the orca stands ready: not bowing, not greyed, not conducting', () => {
+test('before the first player starts the orca stands ready: no tick, not greyed, not conducting', () => {
   const svg = sceneSvg('planned', [{ cast: 'racer', state: 'planned', no: 1 }])
-  const orca = svg.match(/<g class="c-orca([^"]*)"([^>]*)>(<g data-bow)?/)
+  const orca = svg.match(/<g class="c-orca([^"]*)"([^>]*)>([\s\S]*?)<\/svg>/)
   expect(orca).not.toBeNull()
   expect(orca![1]).toBe('')
   expect(orca![2]!.includes('opacity')).toBe(false)
-  expect(orca![3]).toBeUndefined()
+  expect(orca![3]!.includes('data-check')).toBe(false)
 })

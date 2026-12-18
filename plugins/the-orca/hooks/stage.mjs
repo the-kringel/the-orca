@@ -66,9 +66,11 @@ export function buildStage({ now, score, facts }) {
 
   const count = s => rows.filter(r => r.state === s).length
   const done = count('done')
+  // "accepted of total" counts the plan's tasks; with no plan, the workers (never the main session's own wait).
+  const total = tasks.length || rows.filter(r => r.id !== 'main').length
   const counts = {
     playing: count('playing'), waiting: count('waiting'), done, failed: count('failed'), planned: count('planned'),
-    total: rows.length, accepted: score ? score.accepted : done,
+    total, accepted: score ? Math.min(score.accepted, total) : done,
   }
 
   const waiting = rows.filter(r => r.state === 'waiting')
