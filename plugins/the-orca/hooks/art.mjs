@@ -205,14 +205,14 @@ function draw(id) {
 }
 
 const HAND = ['.a.a.a', '.a.a.a', '.aaaaa', 'aaaaaa', '.aaaa', '..aa']
-const hand = () => `<g data-hand class="hd"><path fill="${AMBER}" d="${HAND.flatMap((row, y) => [...row].map((ch, x) => (ch === 'a' ? `M${x} ${y}h1v1h-1z` : ''))).join('')}"/></g>`
-const BROKEN = '<path data-broken fill="none" stroke="#e5484d" stroke-width="1" d="M4 8l3 3-3 3 3 3-3 3 3 3"/>'
+const hand = () => `<g data-hand="" class="hd"><path fill="${AMBER}" d="${HAND.flatMap((row, y) => [...row].map((ch, x) => (ch === 'a' ? `M${x} ${y}h1v1h-1z` : ''))).join('')}"/></g>`
+const BROKEN = '<path data-broken="" fill="none" stroke="#e5484d" stroke-width="1" d="M4 8l3 3-3 3 3 3-3 3 3 3"/>'
 
 export function creature(id, state) {
   const body = draw(id)
   const run = state === 'playing' ? ' run' : ''
   const look = state === 'planned' ? ' opacity=".4"' : state === 'failed' ? ' opacity=".7"' : ''
-  const inner = state === 'done' ? `<g data-bow transform="rotate(-10 15 26)">${body}</g>` : body
+  const inner = state === 'done' ? `<g data-bow="" transform="rotate(-10 15 26)">${body}</g>` : body
   return `<g class="c-${id}${run}"${look} shape-rendering="crispEdges">${inner}${state === 'waiting' ? hand() : ''}${state === 'failed' ? BROKEN : ''}</g>`
 }
 

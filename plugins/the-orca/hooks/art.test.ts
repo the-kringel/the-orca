@@ -54,3 +54,27 @@ test("every moving prop of a costume has its animation rule in ART_CSS", () => {
     }
   }
 })
+
+// The app loads each picture as an image, which parses it as strict XML: one value-less attribute
+// (fine in HTML) and the picture shows only its alt text.
+const xmlProblem = (svg: string): string | undefined => {
+  const open: string[] = []
+  for (const [tag] of svg.replace(/<style>[\s\S]*?<\/style>/g, '<style></style>').matchAll(/<[^>]*>/g)) {
+    if (!/^<\/?[A-Za-z][\w:-]*(\s+[A-Za-z_:][\w:.-]*="[^"<]*")*\s*\/?>$/.test(tag)) return tag.slice(0, 80)
+    const name = tag.match(/^<\/?([\w:-]+)/)?.[1] ?? ''
+    if (tag.startsWith('</')) {
+      if (open.pop() !== name) return `unbalanced </${name}>`
+    } else if (!tag.endsWith('/>')) open.push(name)
+  }
+  return open.length ? `unclosed <${open.at(-1)}>` : undefined
+}
+
+test('every creature in every state is well-formed XML, as the app reads it', () => {
+  const bad: string[] = []
+  for (const id of Object.keys(CAST) as CastId[])
+    for (const state of ['planned', 'playing', 'waiting', 'done', 'failed'] as const) {
+      const problem = xmlProblem(creatureSvg(id, state, 40))
+      if (problem) bad.push(`${id} ${state}: ${problem}`)
+    }
+  expect(bad).toEqual([])
+})
