@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -1 30 30" width="64" height="64"><style>
+g{transform-box:fill-box}
+.run .la{animation:st .5s steps(1) infinite}.run .lb{animation:st .5s steps(1) infinite -.25s}
+.run .bd{animation:bob .5s steps(1) infinite -.125s}
+@keyframes st{50%{transform:translateY(-1px)}}@keyframes bob{50%{transform:translateY(1px)}}@keyframes blink{50%{opacity:.15}}
+.c-astronaut.run{animation:float 1s ease-in-out infinite}
+.c-astronaut.run .la,.c-astronaut.run .lb,.c-astronaut.run .bd{animation:none}
+.c-astronaut.run .ant{animation:blink 1s steps(1) infinite}.c-astronaut.run .star{animation:blink .5s steps(1) infinite -.25s}
+@keyframes float{50%{transform:translateY(-2px)}}
+.c-detective.run .it{animation:scan 1s steps(1) infinite}.c-detective.run .gl{animation:blink 1s steps(1) infinite -.5s}
+@keyframes scan{25%{transform:translate(-1px,1px)}50%{transform:translate(-2px,2px)}75%{transform:translate(-1px,1px)}}
+.c-engineer.run .it{transform-origin:100% 100%;animation:twist .5s ease-in-out infinite}
+@keyframes twist{50%{transform:rotate(-35deg)}}
+.c-chef.run .pan{transform-origin:0 50%;animation:tilt 1s ease-in-out infinite}
+.c-chef.run .egg{animation:flip 1s ease-in-out infinite}
+@keyframes tilt{20%,40%{transform:rotate(-12deg)}}@keyframes flip{30%{transform:translateY(-5px) scaleY(-1)}60%{transform:translateY(0)}}
+.c-racer.run .la{animation-duration:.25s}.c-racer.run .lb{animation-duration:.25s;animation-delay:-.125s}
+.c-racer.run .flag{transform-origin:0 50%;animation:wave .25s steps(1) infinite}
+@keyframes wave{50%{transform:skewY(-12deg) scaleX(.85)}}
+.c-pirate.run .it{transform-origin:50% 100%;animation:fence .5s ease-in-out infinite}
+@keyframes fence{50%{transform:rotate(25deg)}}
+.c-orca.run .pr{transform-origin:0 100%;animation:baton .5s ease-in-out infinite}
+.c-painter.run .pr{transform-origin:0 100%;animation:baton 1s ease-in-out infinite}
+@keyframes baton{0%,100%{transform:rotate(-14deg)}50%{transform:rotate(14deg)}}
+.c-neon-low .it{filter:drop-shadow(0 0 1px #B6FF00)}.c-neon-medium .it{filter:drop-shadow(0 0 1px #00F0FF)}.c-neon-medium .i2{filter:drop-shadow(0 0 1px #FF2BD6)}.c-neon-high .it{filter:drop-shadow(0 0 1px #00F0FF)}.c-neon-xhigh .lz{filter:drop-shadow(0 0 1px #fff)}
+.c-neon-low.run .it,.c-neon-medium.run .it{transform-origin:50% 100%;animation:nwave .5s ease-in-out infinite}
+.c-neon-medium.run .i2{transform-origin:50% 100%;animation:nwave .5s ease-in-out infinite -.25s}
+.c-neon-high.run .it{transform-origin:50% 50%;animation:nspin 1s linear infinite}
+.c-neon-xhigh.run .lz{animation:blink .5s steps(1) infinite}
+.c-neon-xhigh.run .eq{transform-origin:50% 100%;animation:neq .5s steps(1) infinite}
+@keyframes nwave{0%,100%{transform:rotate(-16deg)}50%{transform:rotate(16deg)}}
+@keyframes nspin{to{transform:rotate(360deg)}}@keyframes neq{50%{transform:scaleY(.55)}}
+.hd{transform-origin:50% 100%;animation:hwave .5s ease-in-out infinite}
+@keyframes hwave{0%,100%{transform:rotate(-12deg)}50%{transform:rotate(12deg)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style><g class="c-chef run" shape-rendering="crispEdges"><g class="bd"><path fill="#D97757" d="M7 10h16v2h-16zM7 12h2v2h-2zM11 12h8v2h-8zM21 12h2v2h-2zM3 14h20v4h-20zM7 18h16v4h-16z"/><path fill="#1F1E1D" d="M9 12h2v2h-2zM19 12h2v2h-2z"/><path fill="#F7F6F2" d="M14 0h3v1h-3zM13 1h5v1h-5z"/><path fill="#F4F3EE" d="M7 2h4v1h-4zM12 2h6v1h-6zM19 2h5v1h-5zM6 3h18v2h-18zM6 5h5v1h-5zM12 5h5v2h-5zM19 5h5v2h-5zM7 6h4v1h-4z"/><path fill="#D2D1C8" d="M11 2h1v1h-1zM18 2h1v1h-1zM11 5h1v2h-1zM17 5h2v2h-2z"/><path fill="#B45F43" d="M7 7h3v3h-3z"/><path fill="#378ADD" d="M10 7h13v3h-13z"/><g class="pan"><path fill="#D97757" d="M23 10h3v1h-3zM23 11h4v3h-4z"/><path fill="#4A4A48" d="M22 8h7v2h-7zM26 10h1v1h-1z"/></g><g class="egg"><path fill="#F5B731" d="M24 7h3v1h-3z"/></g></g><g class="la"><path fill="#D97757" d="M7 22h2v4h-2zM17 22h2v4h-2z"/></g><g class="lb"><path fill="#D97757" d="M11 22h2v4h-2zM21 22h2v4h-2z"/></g></g></svg>

@@ -1,0 +1,20 @@
+{
+  "name": "the-orca",
+  "version": "0.1.0",
+  "description": "/orca <task> conducts Opus, Fable and Gemini Neon players as subagents and side sessions; a live stage panel and score bar show who plays, how far along it is and who needs your approval.",
+  "author": { "name": "the-kringel", "url": "https://github.com/the-kringel" },
+  "userConfig": {
+    "autoOpen": {
+      "type": "string",
+      "title": "Open the stage",
+      "description": "flow: when an orca flow starts; any: also when any subagent starts",
+      "default": "flow",
+      "options": ["flow", "any"]
+    }
+  },
+  "homepage": "https://github.com/the-kringel/the-orca",
+  "repository": "https://github.com/the-kringel/the-orca",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "keywords": ["orchestration", "subagents", "sessions", "gemini", "mod"]
+}

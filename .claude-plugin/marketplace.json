@@ -1,0 +1,14 @@
+{
+  "name": "the-orca",
+  "owner": { "name": "the-kringel", "url": "https://github.com/the-kringel" },
+  "metadata": { "description": "The orca conducts: one Claude Code session plans, picks the right player and effort for every piece, runs Opus, Fable and Gemini Neon players as subagents and side sessions, and shows the whole orchestra on a live stage." },
+  "plugins": [
+    {
+      "name": "the-orca",
+      "source": "./plugins/the-orca",
+      "description": "/orca <task> conducts Opus, Fable and Gemini Neon players; a live stage panel and score bar show who plays, how far along it is and who needs your approval.",
+      "version": "0.1.0",
+      "category": "mod"
+    }
+  ]
+}
