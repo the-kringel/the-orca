@@ -74,9 +74,74 @@ test('every row says its model, effort and state', async ($, on) => {
   expect(t.some(x => x.includes('Opus 5.5 · medium') && x.includes('playing'))).toBe(true)
   expect(t.some(x => x.includes('Opus 5.5 · medium') && x.includes('needs you'))).toBe(true)
   expect(t.some(x => x.includes('Neon · high') && x.includes('playing'))).toBe(true)
-  expect(t.some(x => x.includes('Blob Ross') && x.includes('done'))).toBe(true)
-  expect(t.some(x => x.includes('Racer') && x.includes('planned'))).toBe(true)
+  // an up-next row names its seat; finished rows wait behind their fold
+  expect(t.some(x => x.startsWith('Racer'))).toBe(true)
   await pane.unmount()
+})
+
+test('the stage sorts its players under Needs you, Playing, Up next and Done', async ($, on) => {
+  seed(on, { score: SCORE, facts: FACTS })
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const pane = await $.ui.mount({ ...PANE, surface })
+    const t = await texts(pane)
+    const at = ['Needs you', 'Playing', 'Up next', 'Done'].map(h => t.indexOf(h))
+    expect(at.every(i => i >= 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(t.indexOf('✋ Ring IV balance')).toBeGreaterThan(at[0]!)
+    expect(t.indexOf('✋ Ring IV balance')).toBeLessThan(at[1]!)
+    expect(t.findIndex(x => x.includes('Write the docs'))).toBeGreaterThan(at[2]!)
+    expect(t.some(x => x.includes('✋ 1 needs you'))).toBe(true)
+    await pane.unmount()
+  }
+})
+
+test('finished work folds into one line; Show unfolds it, Hide folds it again', async ($, on) => {
+  seed(on, { score: SCORE, facts: FACTS })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await texts(pane)).some(x => x.includes('Paint the hero'))).toBe(false)
+  expect((await texts(pane)).some(x => x.startsWith('✓ 1 done'))).toBe(true)
+  expect((await pane.find({ type: 'Button', key: 'fold-done' }))?.text).toBe('Show')
+  await pane.press({ key: 'fold-done' })
+  expect((await texts(pane)).some(x => x.includes('Paint the hero'))).toBe(true)
+  expect((await texts(pane)).some(x => x.includes('Blob Ross'))).toBe(true)
+  expect((await pane.find({ type: 'Button', key: 'fold-done' }))?.text).toBe('Hide')
+  await pane.press({ key: 'fold-done' })
+  expect((await texts(pane)).some(x => x.includes('Paint the hero'))).toBe(false)
+  await pane.unmount()
+})
+
+test('the dock draws the live stage with the orca and the players by number; the terminal draws none', async ($, on) => {
+  seed(on, { score: SCORE, facts: FACTS })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const scene = (await pane.findAll({ type: 'Svg' })).find(e => String(e.props.alt).startsWith('Stage:'))
+  expect(scene).toBeDefined()
+  const source = String(scene?.props.source)
+  expect(source.includes('class="c-orca')).toBe(true)
+  expect(source.includes('data-no="1"')).toBe(true)
+  expect(source.includes('data-beam="amber"')).toBe(true)
+  expect(String(scene?.props.alt)).toContain('1 needs you')
+  await pane.unmount()
+
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await term.findAll({ type: 'Svg' })).toEqual([])
+  await term.unmount()
+})
+
+test('the band shows who is on stage as tiny creatures, and its Go there reaches the one who needs you', async ($, on) => {
+  seed(on, { score: SCORE, facts: FACTS })
+  const mcp: { server: string; tool: string; args: Record<string, unknown> }[] = []
+  on('mcp.call', (_$, e) => {
+    mcp.push(e as never)
+    return { value: { content: [{ type: 'text', text: 'ok' }], isError: false } } as never
+  })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const strip = (await band.findAll({ type: 'Svg' }))[0]
+  expect(String(strip?.props.source).includes('c-detective') || String(strip?.props.source).includes('class="c-')).toBe(true)
+  expect(String(strip?.props.alt)).toContain('Ring IV balance needs you')
+  expect((await band.find({ type: 'Button', key: 'band-go' }))?.text).toBe('Go there')
+  await band.press({ key: 'band-go' })
+  await band.unmount()
+  expect(mcp[0]).toMatchObject({ server: 'ccd_window', tool: 'open_session_in', args: { session_id: RING } })
 })
 
 test('buttons follow the row: none on a plan or a Gemini run, Open and Stop on a playing worker', async ($, on) => {
@@ -109,13 +174,18 @@ test('a dock shows what each worker does; the widget shows only the headline and
   await widget.unmount()
 })
 
-test("the main session's task list shows under the flow's title", async ($, on) => {
+test("the main session shows one line, its current task and count; Show opens its checklist", async ($, on) => {
   seed(on, { score: SCORE, facts: FACTS, mainTasks: [{ content: 'Read the brief', status: 'completed' }, { content: 'Write the view', status: 'in_progress' }] })
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const t = await texts(pane)
-  expect(t.some(x => x.includes('Ship the parser') && x.includes('play'))).toBe(true)
-  expect(t).toContain('☑ Read the brief')
-  expect(t).toContain('▶ Write the view')
+  expect(t).toContain('Ship the parser')
+  expect(t).toContain('▸ Write the view')
+  expect(t).toContain('1/2')
+  expect(t).not.toContain('☑ Read the brief')
+  await pane.press({ key: 'fold-main' })
+  const open = await texts(pane)
+  expect(open).toContain('☑ Read the brief')
+  expect(open).toContain('▶ Write the view')
   await pane.unmount()
 })
 

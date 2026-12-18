@@ -10,8 +10,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { MainTask, Pane } from '../types'
-import { creatureSvg } from './art.mjs'
+import type { Folds, MainTask, Pane } from '../types'
+import { creatureSvg, sceneSvg, stripSvg } from './art.mjs'
 import { CAST } from './cast.mjs'
 import type { CastId } from './cast.mjs'
 import { buildStage } from './stage.mjs'
@@ -36,6 +36,8 @@ const factsAtom = atom({ plugin: 'the-orca', key: 'facts' } as const, [])
 const mainTasksAtom = atom({ plugin: 'the-orca', key: 'mainTasks' } as const, [])
 const paneAtom = atom({ plugin: 'the-orca', key: 'pane' } as const, { isOpen: false, isClosedByUser: false })
 const nowAtom = atom({ plugin: 'the-orca', key: 'now' } as const, 0)
+/** What the person unfolded on the stage: the finished work, the main session's checklist. */
+const foldsAtom = atom({ plugin: 'the-orca', key: 'folds' } as const, { isDoneOpen: false, isMainOpen: false } satisfies Folds)
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -398,7 +400,17 @@ async function noteMainTasks($: EngineInterface, tool: string, input: Record<str
 // ---------------------------------------------------------------------------
 // The drawing's words, colors and presses
 
-const ART_PX = 40
+/** Creature sizes: a row, a short row, the band's strip; the scene's width; the header's bar. */
+const ROW_PX = 32
+const SMALL_PX = 24
+const STRIP_PX = 22
+const SCENE_PX = 560
+const HEAD_BAR_PX = 240
+/** Who the band shows: the first few on stage. */
+const BAND_CREW = 4
+const WAIT_TINT = '#f5a52414'
+const CHIP_TEXT = '#9cc3f5'
+const CHIP_FILL = '#2e3b52'
 const BAR_PX = 8
 const MAX_ROWS = 40
 const STATE_WORD: Record<PlayerState, string> = { planned: 'planned', playing: 'playing', waiting: 'needs you', done: 'done', failed: 'failed' }
@@ -447,13 +459,20 @@ const metaOf = (r: Row, now: number): string =>
 const tallyOf = (s: Stage): string =>
   [
     `♪ ${s.counts.playing} playing`,
-    s.counts.waiting ? `✋ ${s.counts.waiting} need you` : undefined,
+    s.counts.waiting ? `✋ ${s.counts.waiting} ${s.counts.waiting === 1 ? 'needs' : 'need'} you` : undefined,
     `✓ ${s.counts.accepted}/${s.counts.total}`,
     s.counts.failed ? `✗ ${s.counts.failed} failed` : undefined,
     s.costUsd ? `≈$${s.costUsd.toFixed(2)}` : undefined,
   ]
     .filter(Boolean)
     .join(' · ')
+
+/** The bar where no picture draws: one run of squares per state, in the bar's order. */
+const glyphSegments = (s: Stage): { state: PlayerState; text: string }[] =>
+  BAR_ORDER.flatMap(state => {
+    const n = s.bar.filter(b => b.state === state).length
+    return n ? [{ state, text: '■'.repeat(Math.max(1, Math.round((n / s.bar.length) * 16))) }] : []
+  })
 
 /** The few tasks around the one in progress. */
 const windowOf = (tasks: MainTask[], size = 8): MainTask[] => {
@@ -670,6 +689,7 @@ export const register: Register = (on, options) => {
     const ui = $.ui.resolve(e)
     const { Box, Text, Button } = ui
     const Svg = e.surface !== 'terminal' && 'Svg' in ui ? ui.Svg : undefined
+    const isTerminal = e.surface === 'terminal'
     const score = await read($, scoreAtom)
     // Reading the poll's clock makes the stage redraw as time passes: ages and ⚠ move on with no new facts.
     const now = Math.max(await read($, nowAtom), await $.clock.now())
@@ -678,7 +698,7 @@ export const register: Register = (on, options) => {
 
     const buttonsOf = (r: Row) =>
       actionsOf(r).map(a => (
-        <Button key={`${a}-${r.id}`} label={ACTION_LABEL[a]} plain onPress={() => void act($, a, r)} />
+        <Button key={`${a}-${r.id}`} label={ACTION_LABEL[a]} {...(a === 'go' ? { variant: 'primary' as const } : { plain: true as const })} onPress={() => void act($, a, r)} />
       ))
 
     // The minimized pane: the headline and who needs you, nothing more.
@@ -700,63 +720,176 @@ export const register: Register = (on, options) => {
 
     const isRoomy = e.props.placement !== 'inline'
     const mainTasks = await read($, mainTasksAtom)
+    const folds = await read($, foldsAtom)
     const shown = stage.rows.slice(0, MAX_ROWS)
-    const orcaState: PlayerState = c.waiting ? 'waiting' : c.playing ? 'playing' : 'done'
+    const inSection = (s: PlayerState) => shown.filter(r => r.state === s)
+    const conductor: PlayerState = stage.rows.some(r => r.id === 'main' && r.state === 'waiting') ? 'waiting' : c.playing || c.waiting ? 'playing' : 'done'
 
-    const row = (r: Row) => {
-      const what = r.state === 'waiting' ? (r.waitingFor ? `waits for ${r.waitingFor}` : undefined) : r.doing
-      return (
-        <Box key={`row-${r.id}`} flexDirection="row" gap={1} alignItems="center">
-          {Svg && r.hasArt ? (
-            <Svg source={creatureSvg(r.cast, r.state, ART_PX)} alt={`${CAST[r.cast].name}, ${STATE_WORD[r.state]}`} width={ART_PX} height={ART_PX} />
-          ) : (
-            <Text color={STATE_COLOR[r.state]}>{STATE_GLYPH[r.state]}</Text>
-          )}
-          <Box flexDirection="column" flexGrow={1}>
-            <Text bold={r.state === 'waiting'} color={r.state === 'waiting' ? STATE_COLOR.waiting : undefined} wrap="truncate-end">
-              {titleOf(r)}
-            </Text>
-            <Text dimColor wrap="truncate-end">{metaOf(r, now)}</Text>
-            {isRoomy && what && <Text dimColor wrap="truncate-end">{what}</Text>}
-          </Box>
-          {buttonsOf(r)}
-        </Box>
+    const sprite = (r: Row, px: number) =>
+      Svg && r.hasArt ? (
+        <Svg source={creatureSvg(r.cast, r.state, px)} alt={`${CAST[r.cast].name}, ${STATE_WORD[r.state]}`} width={px} height={px} />
+      ) : (
+        <Text color={STATE_COLOR[r.state]}>{STATE_GLYPH[r.state]}</Text>
       )
-    }
+
+    const head = (s: PlayerState, label: string, n: number) => (
+      <Box key={`sec-${s}`} flexDirection="row" gap={1} alignItems="center">
+        <Text color={STATE_COLOR[s]}>●</Text>
+        <Text weight="semibold">{label}</Text>
+        <Text dimColor>{String(n)}</Text>
+      </Box>
+    )
+
+    // A worker that needs the person: an amber card, what it waits for, and Go there first.
+    const waitCard = (r: Row) => (
+      <Box
+        key={`row-${r.id}`}
+        flexDirection="row"
+        gap={1}
+        alignItems="center"
+        borderStyle="round"
+        borderColor={STATE_COLOR.waiting}
+        {...(isTerminal ? {} : { backgroundColor: WAIT_TINT })}
+        paddingX={1}
+      >
+        {sprite(r, ROW_PX)}
+        <Box flexDirection="column" flexGrow={1}>
+          <Text bold color={STATE_COLOR.waiting} wrap="truncate-end">{titleOf(r)}</Text>
+          <Text dimColor size="footnote" wrap="truncate-end">{metaOf(r, now)}</Text>
+          {r.waitingFor && <Text size="footnote" wrap="truncate-end">{`Waits for ${r.waitingFor}`}</Text>}
+        </Box>
+        {buttonsOf(r)}
+      </Box>
+    )
+
+    // A playing or failed worker: who, how, and what it does right now.
+    const fullRow = (r: Row) => (
+      <Box key={`row-${r.id}`} flexDirection="row" gap={1} alignItems="center">
+        {sprite(r, ROW_PX)}
+        <Box flexDirection="column" flexGrow={1}>
+          <Text wrap="truncate-end">{titleOf(r)}</Text>
+          <Text dimColor size="footnote" wrap="truncate-end">{metaOf(r, now)}</Text>
+          {isRoomy && r.doing && (
+            <Box flexDirection="row" gap={1}>
+              <Text color={STATE_COLOR[r.state]} size="footnote">●</Text>
+              <Box flexGrow={1}>
+                <Text dimColor size="footnote" wrap="truncate-end">{r.doing}</Text>
+              </Box>
+            </Box>
+          )}
+        </Box>
+        {buttonsOf(r)}
+      </Box>
+    )
+
+    // An up-next or finished worker: one short line.
+    const shortRow = (r: Row, meta: string) => (
+      <Box key={`row-${r.id}`} flexDirection="row" gap={1} alignItems="center">
+        {sprite(r, SMALL_PX)}
+        <Text wrap="truncate-end">{titleOf(r)}</Text>
+        <Box flexGrow={1}>
+          <Text dimColor size="footnote" wrap="truncate-end">{meta}</Text>
+        </Box>
+        {buttonsOf(r)}
+      </Box>
+    )
+    const afterOf = (r: Row) => (r.taskNo ? score?.tasks[r.taskNo - 1]?.after : undefined)
+    const nextMeta = (r: Row) => [CAST[r.cast].name, afterOf(r)?.length ? `after ${afterOf(r)!.join(', ')}` : undefined].filter(Boolean).join(' · ')
+    const doneMeta = (r: Row) =>
+      [CAST[r.cast].name, modelLabel(r.model), r.startedAt ? ageOf((r.endedAt ?? now) - r.startedAt) : undefined, r.costUsd ? `≈$${r.costUsd.toFixed(2)}` : undefined]
+        .filter(Boolean)
+        .join(' · ')
+
+    const waiting = inSection('waiting'), playing = inSection('playing'), failed = inSection('failed')
+    const planned = inSection('planned'), done = inSection('done')
+    const doneCost = done.reduce((s, r) => s + (r.costUsd ?? 0), 0)
+    const doneTime = done.reduce((s, r) => s + (r.startedAt && r.endedAt ? r.endedAt - r.startedAt : 0), 0)
+    const doneLine = [`✓ ${done.length} done`, doneCost ? `≈$${doneCost.toFixed(2)}` : undefined, doneTime ? ageOf(doneTime) : undefined].filter(Boolean).join(' · ')
+
+    const current = mainTasks.find(t => t.status === 'in_progress') ?? mainTasks.find(t => t.status !== 'completed')
+    const mainDone = mainTasks.filter(t => t.status === 'completed').length
+    const players = stage.rows.filter(r => r.id !== 'main').map(r => ({ cast: r.cast, state: r.state, no: r.taskNo }))
+    const sceneAlt = `Stage: ${c.playing} playing, ${c.waiting} needs you, ${c.planned} up next, ${c.done} done${c.failed ? `, ${c.failed} failed` : ''}`
 
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="row" gap={1} alignItems="center">
-          {Svg && <Svg source={creatureSvg('orca', orcaState, ART_PX)} alt={`The Orca, ${STATE_WORD[orcaState]}`} width={ART_PX} height={ART_PX} />}
+          {Svg && !(isRoomy && stage.rows.length) && (
+            <Svg source={creatureSvg('orca', conductor, ROW_PX)} alt={`The Orca, ${STATE_WORD[conductor]}`} width={ROW_PX} height={ROW_PX} />
+          )}
           <Box flexDirection="column" flexGrow={1}>
-            <Text bold wrap="truncate-end">
-              {score ? `${score.title} · ${score.phase}${score.isFinished ? ' · finished' : ''}` : 'The Orca'}
-            </Text>
-            <Text dimColor wrap="truncate-end">{tallyOf(stage)}</Text>
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Text weight="semibold" wrap="truncate-end">{score ? score.title : 'The Orca'}</Text>
+              {score &&
+                (isTerminal ? (
+                  <Text dimColor>{`· ${score.isFinished ? 'finished' : score.phase}`}</Text>
+                ) : (
+                  <Text size="caption" color={CHIP_TEXT} backgroundColor={CHIP_FILL}>{` ${score.isFinished ? 'finished' : score.phase} `}</Text>
+                ))}
+            </Box>
+            {stage.bar.length > 0 && (
+              <Box flexDirection="row" gap={1} alignItems="center">
+                {Svg ? <Svg source={barSvg(stage.bar, HEAD_BAR_PX)} alt={`${c.accepted} of ${c.total} accepted`} width={HEAD_BAR_PX} height={BAR_PX} /> : <Box flexDirection="row">{glyphSegments(stage).map(g => <Text key={`bar-${g.state}`} color={STATE_COLOR[g.state]}>{g.text}</Text>)}</Box>}
+                <Text dimColor size="footnote">{`${c.accepted} of ${c.total} accepted`}</Text>
+              </Box>
+            )}
+            <Text dimColor size="footnote" wrap="truncate-end">{tallyOf(stage)}</Text>
           </Box>
         </Box>
+        {Svg && isRoomy && stage.rows.length > 0 && <Svg source={sceneSvg(conductor, players, SCENE_PX)} alt={sceneAlt} />}
         {mainTasks.length > 0 && (
           <Box flexDirection="column">
-            <Text dimColor>
-              Main session · {mainTasks.filter(t => t.status === 'completed').length}/{mainTasks.length}
-            </Text>
-            {windowOf(mainTasks).map(t => (
-              <Text dimColor={t.status === 'completed'} wrap="truncate-end">
-                {TASK_GLYPH[t.status] ?? '☐'} {t.content}
-              </Text>
-            ))}
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Box flexShrink={0}>
+                <Text dimColor>Main session</Text>
+              </Box>
+              <Box flexGrow={1}>
+                <Text wrap="truncate-end">{current ? `▸ ${current.content}` : '✓ all done'}</Text>
+              </Box>
+              <Text dimColor>{`${mainDone}/${mainTasks.length}`}</Text>
+              <Button key="fold-main" label={folds.isMainOpen ? 'Hide' : 'Show'} plain onPress={() => void update($, foldsAtom, f => ({ ...f, isMainOpen: !f.isMainOpen }))} />
+            </Box>
+            {folds.isMainOpen &&
+              windowOf(mainTasks).map(t => (
+                <Text dimColor={t.status === 'completed'} wrap="truncate-end">
+                  {`${TASK_GLYPH[t.status] ?? '☐'} ${t.content}`}
+                </Text>
+              ))}
           </Box>
         )}
         {stage.rows.length === 0 && <Text dimColor>Nothing on stage yet: the orca's plan, subagents, side sessions and Gemini runs show up here.</Text>}
-        <Box flexDirection="column" gap={isRoomy ? 1 : 0}>
-          {shown.map(row)}
-        </Box>
+        {waiting.length > 0 && head('waiting', 'Needs you', waiting.length)}
+        {waiting.map(waitCard)}
+        {playing.length > 0 && head('playing', 'Playing', playing.length)}
+        {playing.length > 0 && (
+          <Box flexDirection="column" gap={isRoomy ? 1 : 0}>
+            {playing.map(fullRow)}
+          </Box>
+        )}
+        {failed.length > 0 && head('failed', 'Failed', failed.length)}
+        {failed.length > 0 && (
+          <Box flexDirection="column" gap={isRoomy ? 1 : 0}>
+            {failed.map(fullRow)}
+          </Box>
+        )}
+        {planned.length > 0 && head('planned', 'Up next', planned.length)}
+        {planned.length > 0 && <Box flexDirection="column">{planned.map(r => shortRow(r, nextMeta(r)))}</Box>}
+        {done.length > 0 && head('done', 'Done', done.length)}
+        {done.length > 0 && (
+          <Box flexDirection="row" gap={1} alignItems="center">
+            <Box flexGrow={1}>
+              <Text color={STATE_COLOR.done} wrap="truncate-end">{doneLine}</Text>
+            </Box>
+            <Button key="fold-done" label={folds.isDoneOpen ? 'Hide' : 'Show'} plain onPress={() => void update($, foldsAtom, f => ({ ...f, isDoneOpen: !f.isDoneOpen }))} />
+          </Box>
+        )}
+        {done.length > 0 && folds.isDoneOpen && <Box flexDirection="column">{done.map(r => shortRow(r, doneMeta(r)))}</Box>}
         {stage.rows.length > shown.length && <Text dimColor>+{stage.rows.length - shown.length} more</Text>}
       </Box>
     )
   })
 
-  // The score bar above the prompt: one segment per task, the headline, and the way to the stage.
+  // The band above the prompt: who is on stage as tiny creatures, the headline, Go there, and the way to the stage.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     const now = Math.max(await read($, nowAtom), await $.clock.now())
@@ -765,26 +898,32 @@ export const register: Register = (on, options) => {
     if (!c.playing && !c.waiting && !c.planned) return next(e)
     const ui = $.ui.resolve(e)
     const { Box, Text, Button } = ui
-    const width = Math.max(60, Math.min(240, (e.props.bodyColumns || 60) * 2))
-    const bar =
+    const live = stage.rows.filter(r => r.id !== 'main' && (r.state === 'waiting' || r.state === 'playing')).slice(0, BAND_CREW)
+    const firstWaiting = stage.rows.find(r => r.state === 'waiting')
+    const goTo = stage.rows.find(r => r.state === 'waiting' && actionsOf(r).includes('go'))
+    const alt = [firstWaiting ? `${firstWaiting.title} needs you` : undefined, `${c.playing} playing`].filter(Boolean).join('; ')
+    const crew =
       e.surface !== 'terminal' && 'Svg' in ui ? (
-        <ui.Svg source={barSvg(stage.bar, width)} alt={tallyOf(stage)} width={width} height={BAR_PX} />
+        live.length > 0 && (
+          <ui.Svg
+            source={stripSvg(live.map(r => ({ cast: r.cast, state: r.state })), STRIP_PX)}
+            alt={alt}
+            width={live.length * STRIP_PX}
+            height={STRIP_PX}
+          />
+        )
       ) : (
-        <Box flexDirection="row">
-          {BAR_ORDER.map(s => {
-            const n = stage.bar.filter(b => b.state === s).length
-            return n ? <Text color={STATE_COLOR[s]}>{'■'.repeat(Math.max(1, Math.round((n / stage.bar.length) * 16)))}</Text> : null
-          })}
-        </Box>
+        <Box flexDirection="row">{glyphSegments(stage).map(g => <Text key={`bar-${g.state}`} color={STATE_COLOR[g.state]}>{g.text}</Text>)}</Box>
       )
     return (
       <Box flexDirection="row" gap={1} alignItems="center">
-        {bar}
+        {crew}
         <Box flexGrow={1}>
           <Text color={c.waiting ? STATE_COLOR.waiting : undefined} wrap="truncate-end">
             {stage.headline}
           </Text>
         </Box>
+        {goTo && <Button key="band-go" label="Go there" variant="primary" onPress={() => void act($, 'go', goTo)} />}
         <Button key="stage" label="Stage" plain onPress={() => void showPane($)} />
       </Box>
     )

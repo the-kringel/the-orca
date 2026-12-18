@@ -42,6 +42,9 @@ export type Fact = {
 /** One item of the main session's own task list, as update_plan or TodoWrite last set it. */
 export type MainTask = { content: string; status: string }
 
+/** What the person unfolded on the stage. */
+export type Folds = { isDoneOpen: boolean; isMainOpen: boolean }
+
 export type Pane = {
   /** The stage is wanted: opened and not closed since. */
   isOpen: boolean
@@ -60,6 +63,7 @@ declare module 'claude-code' {
       pane: Pane
       /** The clock, written while anything plays, so drawings that read it redraw. */
       now: number
+      folds: Folds
     }
   }
 }
