@@ -88,17 +88,40 @@ const taskOf = (raw: unknown): ScoreTask | undefined => {
   return { title: clip(title, MAX_TITLE), player, kind, ...(after.length ? { after } : {}) }
 }
 
-/** A new title (or any title after a finished flow) starts a new flow; other fields left out keep their value. */
+/**
+ * After a finished flow any call starts a new one. In an open flow a new title renames it, keeping
+ * what was accepted and who played, unless the same call brings a plan that shares no task with
+ * the current one: that is a new flow. Fields left out keep their value.
+ */
 const mergeScore = (prev: Score | null, input: ScoreInput, at = 0): { score: Score; isNew: boolean } => {
   const title = str(input.title)
-  const isNew = !prev || prev.isFinished ? true : title !== undefined && clip(title, MAX_TITLE) !== prev.title
+  const tasks = Array.isArray(input.tasks) ? input.tasks.slice(0, MAX_TASKS).map(taskOf).filter((t): t is ScoreTask => !!t) : undefined
+  const isRenamed = !!prev && title !== undefined && clip(title, MAX_TITLE) !== prev.title
+  const isOtherPlan = !!prev && tasks !== undefined && !tasks.some(t => prev.tasks.some(p => p.title === t.title))
+  const isNew = !prev || prev.isFinished || (isRenamed && isOtherPlan)
   let s: Score = isNew || !prev ? { title: clip(title ?? 'Flow', MAX_TITLE), phase: 'plan', tasks: [], accepted: 0, isFinished: false, startedAt: at } : { ...prev }
+  if (isRenamed && !isNew && title !== undefined) s = { ...s, title: clip(title, MAX_TITLE) }
   if (PHASES.includes(input.phase as Phase)) s = { ...s, phase: input.phase as Phase }
-  if (Array.isArray(input.tasks)) s = { ...s, tasks: input.tasks.slice(0, MAX_TASKS).map(taskOf).filter((t): t is ScoreTask => !!t) }
+  if (tasks) s = { ...s, tasks }
   const accepted = num(input.accepted)
   if (accepted !== undefined) s = { ...s, accepted: Math.max(0, Math.round(accepted)) }
   if (input.finished === true) s = { ...s, isFinished: true, phase: 'close' }
   return { score: s, isNew }
+}
+
+const SCORE_FIELDS = ['title', 'phase', 'tasks', 'accepted', 'finished'] as const
+
+/** The score as the orca reads it back: the headline, then one line per task with its seat and its state on the stage. */
+const scoreText = (score: Score | null, stage?: Stage): string => {
+  if (!score) return 'No flow yet: call score with title, phase and tasks.'
+  const head = `${score.title} · ${score.isFinished ? 'finished' : score.phase} · ${score.accepted}/${score.tasks.length} accepted`
+  const lines = score.tasks.map((t, i) => {
+    const row = stage?.rows.find(r => r.taskNo === i + 1)
+    return [`${i + 1}. ${t.title}`, t.player, t.kind, t.after?.length ? `after ${t.after.join(', ')}` : undefined, row ? STATE_WORD[row.state] : 'planned']
+      .filter(Boolean)
+      .join(' · ')
+  })
+  return [head, ...lines].join('\n')
 }
 
 // ---------------------------------------------------------------------------
@@ -151,6 +174,20 @@ const askedFor = (tool: unknown, input: unknown): string => {
   return clip(`${String(tool ?? 'a tool').replace(/^mcp__/, '')}${what ? ': ' + what.replace(/\s+/g, ' ') : ''}`, MAX_TITLE)
 }
 
+/**
+ * Calls that wait on the person's own card, not a permission dialog: app, site and folder access,
+ * a New session offer, a plan to approve. What they wait for, or undefined for any other call.
+ */
+const asksPerson = (tool: string, input: Record<string, unknown>): string | undefined => {
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(str).filter(Boolean).join(', ') : str(v))
+  let what: string | undefined
+  if (/^mcp__.+__request_access$/.test(tool)) what = `access to ${list(input.apps) ?? list(input.url) ?? 'an app or a site'}`
+  else if (/^mcp__ccd_directory__(request_directory|change_directory)$/.test(tool)) what = `folder access: ${str(input.path) ?? 'a folder'}`
+  else if (tool === 'mcp__ccd_session__start_session' && input.initiation === 'offer') what = `a New session card: ${str(input.title) ?? 'a task'}`
+  else if (tool === 'ExitPlanMode') what = 'a plan to approve'
+  return what === undefined ? undefined : clip(what.replace(/\s+/g, ' '), MAX_TITLE)
+}
+
 const mainFact = (waitingFor: string, at: number): Fact => ({
   id: 'main', kind: 'session', title: 'Main session', state: 'waiting', waitingFor, startedAt: at, lastActiveAt: at,
 })
@@ -174,6 +211,16 @@ const withWaits = (facts: Fact[], at: number): Fact[] => {
 async function applyWaits($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
   await update($, factsAtom, list => withWaits(list, at))
+}
+
+/** A worker's hand goes up: on the stage at once, and one notification, since its card is easy to miss. */
+async function raiseHand($: EngineInterface, id: string, what: string): Promise<void> {
+  const isNew = waits.get(id) === undefined
+  waits.set(id, what)
+  await applyWaits($)
+  if (!isNew || id === 'main') return
+  const title = (await read($, factsAtom)).find(f => f.id === id)?.title ?? 'A player'
+  await $.ui.notify(`✋ ${title} needs you`, { title: 'the-orca', key: `the-orca-wait-${id}` }).catch(() => undefined)
 }
 
 // ---------------------------------------------------------------------------
@@ -550,7 +597,8 @@ export const register: Register = (on, options) => {
       description:
         "The orca's score: report the /orca flow's plan to the stage and the score bar. Call it after presenting the plan " +
         '(title, phase, tasks), each time a task is accepted (accepted), when the phase changes or the plan changes (tasks), ' +
-        'and once at the end with finished: true. Fields left out keep their value; a new title starts a new flow. ' +
+        'and once at the end with finished: true. Fields left out keep their value. A new title renames the flow; a new title ' +
+        'with a plan that shares no task starts a new flow, as does any call after finished. With no fields it reads the plan back. ' +
         "Each task's title must equal the Agent description, the session title or the Gemini --title it is run with. " +
         'For the main session only: a call from a worker is ignored.',
       inputSchema: {
@@ -614,7 +662,14 @@ export const register: Register = (on, options) => {
   // The score is served here, as savvy-progress serves its progress tool: a report never asks for permission.
   on('tool.call', { tool: SCORE_TOOL }, async ($, e) => {
     if (e.agentId) return { result: 'ignored: only the main session keeps the score' }
-    const { score, isNew } = mergeScore(await read($, scoreAtom), e as unknown as ScoreInput, await $.clock.now())
+    const input = e as unknown as ScoreInput
+    // No fields: the plan read back, with each task's state on the stage (after a compaction, say).
+    if (SCORE_FIELDS.every(k => input[k] === undefined)) {
+      const now = await $.clock.now()
+      const score = await read($, scoreAtom)
+      return { result: scoreText(score, score ? buildStage({ now, score, facts: await read($, factsAtom) }) : undefined) }
+    }
+    const { score, isNew } = mergeScore(await read($, scoreAtom), input, await $.clock.now())
     await update($, scoreAtom, () => score)
     if (isNew) {
       // A new flow starts with a clean stage: the stage leaves out what finished before score.startedAt.
@@ -630,6 +685,9 @@ export const register: Register = (on, options) => {
     const at = await $.clock.now()
     if (e.agentId) activity.set(e.agentId, { doing: QUIET_TOOLS.test(e.tool) ? activity.get(e.agentId)?.doing : doingOf(e.tool, input), at })
     else await noteMainTasks($, e.tool, input).catch(() => undefined)
+    // An access or session card waits on the person like a permission dialog: the hand goes up until the call returns.
+    const asks = asksPerson(e.tool, input)
+    if (asks !== undefined) await raiseHand($, e.agentId ?? 'main', asks).catch(() => undefined)
     try {
       return await next(e)
     } finally {
@@ -652,8 +710,7 @@ export const register: Register = (on, options) => {
   })
 
   on('classic.PermissionRequest', async ($, e, next) => {
-    waits.set(e.agent_id ?? 'main', askedFor(e.tool_name, e.tool_input))
-    await applyWaits($).catch(() => undefined)
+    await raiseHand($, e.agent_id ?? 'main', askedFor(e.tool_name, e.tool_input)).catch(() => undefined)
     return next(e)
   })
 
@@ -723,7 +780,7 @@ export const register: Register = (on, options) => {
     const folds = await read($, foldsAtom)
     const shown = stage.rows.slice(0, MAX_ROWS)
     const inSection = (s: PlayerState) => shown.filter(r => r.state === s)
-    // The orca conducts while anything plays, raises its hand for its own wait, stands ready before the first player, and bows at the end.
+    // The orca conducts while anything plays, raises its hand for its own wait, stands ready before the first player, and wears the done tick at the end.
     const conductor: PlayerState = stage.rows.some(r => r.id === 'main' && r.state === 'waiting')
       ? 'waiting'
       : c.playing || c.waiting

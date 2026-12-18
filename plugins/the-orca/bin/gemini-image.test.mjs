@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { DEFAULT_MODEL, buildPrompt, classifyFailure, findImages, hasAlpha, outputPaths, parseCli, parseEnvelope, sniffType, writeStatus } from './gemini-image.mjs'
+import { DEFAULT_MODEL, buildPrompt, classifyFailure, findImages, hasAlpha, outputPaths, parseCli, parseEnvelope, sniffType, statusRoot, writeStatus } from './gemini-image.mjs'
 
 const PNG_RGBA = Buffer.from('89504e470d0a1a0a0000000d49484452000000100000001008060000001f', 'hex')
 const PNG_RGB = Buffer.from('89504e470d0a1a0a0000000d494844520000001000000010080200000090', 'hex')
@@ -95,6 +95,13 @@ test("writeStatus keeps the painter's row where the stage reads it", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('--cwd puts the status row in the project the stage watches, whatever folder the shell is in', () => {
+  assert.equal(parseCli(['-p', 'x', '--cwd', 'C:/proj']).cwd, 'C:/proj')
+  assert.equal(statusRoot({ cwd: 'C:/proj' }, 'C:/proj/out/brand'), join('C:/proj'))
+  assert.equal(statusRoot({ cwd: '..' }, 'C:/proj/out'), join('C:/proj'))
+  assert.equal(statusRoot({}, 'C:/proj/out'), join('C:/proj/out'))
 })
 
 test('a dry run paints nothing and writes no status file', () => {

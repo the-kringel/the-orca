@@ -102,6 +102,34 @@ test('a subagent cannot change the score', async ($, on) => {
   expect(s.state<Score>('score').title).toBe('Ship it')
 })
 
+test('a new title renames the open flow and keeps its count; a new title with an unrelated plan starts a new flow', () => {
+  const plan = [{ title: 'A', player: 'chef' }, { title: 'B', player: 'racer' }]
+  const first = _internal.mergeScore(null, { title: 'Freilicht v1', phase: 'play', tasks: plan, accepted: 1 }, NOW).score
+  const renamed = _internal.mergeScore(first, { title: 'Fernlicht v1' }, NOW + MIN)
+  expect(renamed.isNew).toBe(false)
+  expect(renamed.score).toMatchObject({ title: 'Fernlicht v1', phase: 'play', accepted: 1, startedAt: NOW })
+  expect(renamed.score.tasks.map(t => t.title)).toEqual(['A', 'B'])
+  const replanned = _internal.mergeScore(first, { title: 'Fernlicht v1', tasks: [...plan, { title: 'C', player: 'chef' }] }, NOW + MIN)
+  expect([replanned.isNew, replanned.score.accepted, replanned.score.tasks.length]).toEqual([false, 1, 3])
+  const other = _internal.mergeScore(first, { title: 'Something else', tasks: [{ title: 'Z', player: 'chef' }] }, NOW + MIN)
+  expect([other.isNew, other.score.accepted, other.score.startedAt]).toEqual([true, 0, NOW + MIN])
+  const after = _internal.mergeScore({ ...first, isFinished: true }, { title: 'Freilicht v1', tasks: plan }, NOW + MIN)
+  expect([after.isNew, after.score.isFinished]).toEqual([true, false])
+})
+
+test('the score tool with no fields reads the plan back with each task\'s state', async ($, on) => {
+  const s = base(on, {}, ['agent.list'])
+  on('agent.list', async () => ({ value: [agentRow({ id: 'a1', description: 'B', status: 'running' })] }) as never)
+  await start($)
+  const empty = await $.tool.call({ tool: SCORE } as never)
+  expect(JSON.stringify(empty)).toContain('No flow yet')
+  await $.tool.call({ tool: SCORE, title: 'Ship it', phase: 'play', tasks: [{ title: 'A', player: 'racer' }, { title: 'B', player: 'chef', after: [1] }], accepted: 1 } as never)
+  await s.clock.advance(2000)
+  const r = (await $.tool.call({ tool: SCORE } as never)) as { result: string }
+  expect(r.result).toBe('Ship it · play · 1/2 accepted\n1. A · racer · subagent · planned\n2. B · chef · subagent · after 1 · playing')
+  expect(s.state<Score>('score').title).toBe('Ship it')
+})
+
 const sessionsMock = (on: On, rows: () => Record<string, unknown>[], calls: Call[] = []) =>
   on('mcp.call', async (_$, e) => {
     const c = e as unknown as Call
@@ -289,6 +317,37 @@ test('a waiting side session past the first 20 of the family still raises its ha
   await start($)
   await s.clock.advance(2000)
   expect(factOf(s.state<Fact[]>('facts'), ids[24] ?? '')?.state).toBe('waiting')
+})
+
+test("an access or folder card raises the asker's hand and one notification until the call returns", async ($, on) => {
+  const s = base(on, {}, ['agent.list', 'tool.call', 'ui.notify'])
+  on('agent.list', async () => ({ value: [agentRow({ id: 'a1', description: 'Account and import screens', status: 'running' })] }) as never)
+  const seen: (Fact | undefined)[] = []
+  on('tool.call', async (_$, e) => {
+    const c = e as unknown as { agentId?: string }
+    seen.push(factOf(s.state<Fact[]>('facts'), c.agentId ?? 'main'))
+    return { result: 'ok' } as never
+  })
+  const notes: string[] = []
+  on('ui.notify', async (_$, e) => {
+    notes.push((e as unknown as { text: string }).text)
+    return { value: { isSent: true } } as never
+  })
+  await start($)
+  await s.clock.advance(2000)
+  await $.tool.call({ tool: 'mcp__computer-use__request_access', apps: ['Freilicht'], reason: 'check the screen', agentId: 'a1' } as never)
+  expect(seen[0]).toMatchObject({ state: 'waiting', waitingFor: 'access to Freilicht' })
+  expect(notes).toEqual(['✋ Account and import screens needs you'])
+  expect(factOf(s.state<Fact[]>('facts'), 'a1')?.state).toBe('playing')
+
+  await $.tool.call({ tool: 'mcp__ccd_directory__request_directory', path: 'C:\\GitHub\\freilicht' } as never)
+  expect(seen[1]).toMatchObject({ id: 'main', state: 'waiting', waitingFor: 'folder access: C:\\GitHub\\freilicht' })
+  expect(factOf(s.state<Fact[]>('facts'), 'main')).toBeUndefined()
+  expect(notes).toHaveLength(1)
+
+  await $.tool.call({ tool: 'mcp__ccd_session__start_session', initiation: 'own_initiative', title: 'Later' } as never)
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' } as never)
+  expect([seen[2], seen[3]?.state]).toEqual([undefined, 'playing'])
 })
 
 test("a new flow keeps the last flow's finished workers off the stage, though the engine still lists them", async ($, on) => {

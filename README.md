@@ -21,7 +21,7 @@ Then start a new session. The stage and the score bar are a mod (function hooks)
 /the-orca:orca <task>
 ```
 
-The orca reads what the task needs, presents a numbered plan (each task with its seat and whether it runs as a subagent or a side session), and asks only when a reading of your request would lead to materially different work. Then it delegates, reviews every result against its brief, returns defects one rung up at most, and closes with a short report naming which players ran.
+The orca reads what the task needs, presents a numbered plan (each task with its seat and whether it runs as a subagent or a side session), and asks only when a reading of your request would lead to materially different work. Then it delegates, reviews every result against its brief, returns defects one rung up at most, and closes with a short report naming which players ran. When the result has a UI or touches real devices or accounts, the plan ends with a live check you do together before the flow closes.
 
 `/stage` shows or hides the stage.
 
@@ -44,15 +44,17 @@ Every seat is Pixel Clawd in a costume. The model sets the section, the effort s
 
 Escalation goes one rung at a time, Racer → Chef → Engineer → Detective → Astronaut, with two return rounds per task before the orca re-plans or asks you. A side session never runs above your own session's model and effort.
 
+**Lean players.** Tokens go mostly to turns times context, so every player starts small: a tool allowlist (shell, files, web fetch and search, stopping its own commands, messaging the orca) keeps the skill listing, the deferred list of MCP tools and the app's browser and desktop tools out of its context. Each one gets a need-to-know brief: the goal, the files to touch, the decided specs, the constraints and the exact check, with pointers instead of pasted context and no secrets. Players drive no screens: checks that need eyes are the orca's, with you. Code tasks run as background subagents, in their own git worktree when several write at once; a side session is for work you want to watch, steer or take over.
+
 ## The stage and the score bar
 
-**The stage** is a pane beside the chat. On top sit the flow's title and phase, a bar with one segment per task, and the tally. Below them is a little theatre: the orca conducts from its podium, every player at work stands in its own spotlight with its task number, the next ones wait in the wings and the finished ones take their bow by the curtain. Then the players are sorted: **Needs you**, **Playing** (model, effort, time, cost and what each one does right now; a player quiet for 10 minutes gets a ⚠), **Failed**, **Up next** (with the tasks each one waits for) and **Done**, folded into one line until you press **Show**. Your session's own task list folds into one line with its current task. Side sessions carry a `session` chip with their branch or pull request. **Open** shows a subagent's transcript or brings a session forward; **Stop** stops it.
+**The stage** is a pane beside the chat. On top sit the flow's title and phase, a bar with one segment per task, and the tally. Below them is a little theatre: the orca conducts from its podium, every player at work stands in its own spotlight with its task number, the next ones wait in the wings and the finished ones stand by the curtain with a green tick. Then the players are sorted: **Needs you**, **Playing** (model, effort, time, cost and what each one does right now; a player quiet for 10 minutes gets a ⚠), **Failed**, **Up next** (with the tasks each one waits for) and **Done**, folded into one line until you press **Show**. Your session's own task list folds into one line with its current task. Side sessions carry a `session` chip with their branch or pull request. **Open** shows a subagent's transcript or brings a session forward; **Stop** stops it.
 
-**✋ means a player needs you.** It raises its hand in an amber spotlight and its card leads the stage, with a **Go there** button and one notification per wait. Approvals are answered in the worker's own session, by you: the orca never approves a permission prompt on a worker's behalf. Questions a session asks come to you in the main chat, and your answer is forwarded in your own words.
+**✋ means a player needs you.** It raises its hand in an amber spotlight and its card leads the stage, with a **Go there** button and one notification per wait. That covers permission prompts, questions, and the cards that ask for access to an app, a site or a folder. Approvals are answered in the worker's own session, by you: the orca never approves a permission prompt on a worker's behalf. Questions a session asks come to you in the main chat, and your answer is forwarded in your own words.
 
 **The score bar** above the prompt sums the flow up in one line while anything plays: the players on stage as tiny creatures, the headline with the tally, **Go there** when someone needs you, and a **Stage** button. A pending approval always comes first on that line.
 
-The stage reads what Claude Code and the desktop app already report: the engine's agent list and tool calls, the app's linked sessions and their `needs_input` state, permission requests, and the Gemini runners' status files. Workers report nothing; only the orca reports its plan, with its own `score` tool.
+The stage reads what Claude Code and the desktop app already report: the engine's agent list and tool calls, the app's linked sessions and their `needs_input` state, permission requests, and the Gemini runners' status files (the painter writes its file under the folder passed as `--cwd`). Workers report nothing; only the orca reports its plan, with its own `score` tool. The tally counts the plan's tasks; a new title renames the flow without resetting it, and calling `score` with no fields reads the plan back, for instance after a compaction.
 
 ## Gemini
 

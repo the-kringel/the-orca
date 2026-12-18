@@ -306,13 +306,13 @@ test('past 40 rows the sections still count everyone', async ($, on) => {
   await pane.unmount()
 })
 
-test('before anything plays the orca stands ready on the stage instead of bowing', async ($, on) => {
+test('before anything plays the orca stands ready on the stage, without the done tick', async ($, on) => {
   seed(on, { score: { ...SCORE, accepted: 0 }, facts: [] })
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const scene = (await pane.findAll({ type: 'Svg' })).find(e => String(e.props.alt).startsWith('Stage:'))
-  const orca = String(scene?.props.source).match(/<g class="c-orca([^"]*)"([^>]*)>(<g data-bow)?/)
+  const orca = String(scene?.props.source).match(/<g class="c-orca([^"]*)"([^>]*)>([\s\S]*?)<\/svg>/)
   await pane.unmount()
-  expect(orca?.[3]).toBeUndefined()
+  expect(orca?.[3]?.includes('data-check')).toBe(false)
   expect(orca?.[2]?.includes('opacity')).toBe(false)
 })
 

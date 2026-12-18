@@ -207,13 +207,17 @@ function draw(id) {
 const HAND = ['.a.a.a', '.a.a.a', '.aaaaa', 'aaaaaa', '.aaaa', '..aa']
 const hand = () => `<g data-hand="" class="hd"><path fill="${AMBER}" d="${HAND.flatMap((row, y) => [...row].map((ch, x) => (ch === 'a' ? `M${x} ${y}h1v1h-1z` : ''))).join('')}"/></g>`
 const BROKEN = '<path data-broken="" fill="none" stroke="#e5484d" stroke-width="1" d="M4 8l3 3-3 3 3 3-3 3 3 3"/>'
+// Done: a green badge with a white tick in the corner where the hand goes up while waiting.
+const CHECK = ['.ggggg.', 'ggggggg', 'gggggwg', 'ggggwgg', 'gwgwggg', 'ggwgggg', '.ggggg.']
+const cellsOf = (rows, ch) => rows.flatMap((row, y) => [...row].map((c, x) => (c === ch ? `M${x} ${y}h1v1h-1z` : ''))).join('')
+const check = () => `<g data-check=""><path fill="${TIER.light}" d="${cellsOf(CHECK, 'g')}"/><path fill="#ffffff" d="${cellsOf(CHECK, 'w')}"/></g>`
 
 export function creature(id, state) {
   const body = draw(id)
   const run = state === 'playing' ? ' run' : ''
   const look = state === 'planned' ? ' opacity=".4"' : state === 'failed' ? ' opacity=".7"' : ''
-  const inner = state === 'done' ? `<g data-bow="" transform="rotate(-10 15 26)">${body}</g>` : body
-  return `<g class="c-${id}${run}"${look} shape-rendering="crispEdges">${inner}${state === 'waiting' ? hand() : ''}${state === 'failed' ? BROKEN : ''}</g>`
+  const mark = state === 'waiting' ? hand() : state === 'done' ? check() : state === 'failed' ? BROKEN : ''
+  return `<g class="c-${id}${run}"${look} shape-rendering="crispEdges">${body}${mark}</g>`
 }
 
 // The original CRAB_CSS and the fork's NEON_CSS, scoped to the new seat names.
@@ -261,7 +265,7 @@ export function creatureSvg(id, state, size = 48) {
 // ---------------------------------------------------------------------------
 // The stage scene: the orca conducts from its podium, players on stage stand in a spotlight with
 // their task number (amber when they need the person), the next ones wait in the wings, the
-// finished ones take their bow by the right curtain. Caps keep a crowded flow inside the app's limit.
+// finished ones stand by the right curtain with their tick. Caps keep a crowded flow inside the app's limit.
 
 const STATE_HEX = { planned: '#888780', playing: '#378add', waiting: '#ef9f27', done: '#1d9e75', failed: '#e24b4a' }
 const CAPS = { wings: 4, stage: 6, bows: 4 }
@@ -290,7 +294,7 @@ const byNo = (a, b) => (a.no ?? 1e9) - (b.no ?? 1e9)
 /** Who gets a place on a crowded stage: whoever needs the person first, so they are never hidden. */
 const byNeed = (a, b) => (a.state === 'waiting' ? 0 : 1) - (b.state === 'waiting' ? 0 : 1) || byNo(a, b)
 
-/** The players come in the stage's own order: the finished ones newest first, so the latest take the bow. */
+/** The players come in the stage's own order: the finished ones newest first, so the latest stand by the curtain. */
 export function sceneSvg(conductor, players, width = 560) {
   const W = Math.max(360, Math.round(width) || 560), H = 150, floor = H - 24
   const wings = players.filter(p => p.state === 'planned').sort(byNo)
