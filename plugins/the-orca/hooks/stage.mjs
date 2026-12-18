@@ -34,12 +34,18 @@ export function buildStage({ now, score, facts }) {
   const tasks = score?.tasks ?? []
   const titles = new Set(tasks.map(t => t.title))
   const byId = new Map(facts.map(f => [f.id, f]))
+  // A new flow starts clean: workers that finished before it began leave the stage.
+  const flowAt = score?.startedAt ?? 0
+  facts = facts.filter(f => f.state === 'playing' || f.state === 'waiting' || (f.endedAt ?? f.lastActiveAt) > flowAt)
+  // A task's seat: a run that waits on the person first, else the latest run (a return round reuses the title).
   const latest = new Map()
   for (const f of facts) {
     if (!titles.has(f.title)) continue
     const prev = latest.get(f.title)
-    if (!prev || f.startedAt >= prev.startedAt) latest.set(f.title, f)
+    const wins = !prev || (prev.state === 'waiting') !== (f.state === 'waiting') ? f.state === 'waiting' || !prev : f.startedAt >= prev.startedAt
+    if (wins) latest.set(f.title, f)
   }
+  const seated = new Set([...latest.values()].map(f => f.id))
 
   const planned = tasks.map((t, i) => {
     const f = latest.get(t.title)
@@ -47,7 +53,10 @@ export function buildStage({ now, score, facts }) {
       ? rowOf(f, now, byId, t, i + 1)
       : { id: `plan:${i + 1}`, kind: 'planned', title: t.title, cast: t.player, state: 'planned', isStalled: false, depth: 0, hasArt: false, taskNo: i + 1 }
   })
-  const extra = facts.filter(f => !titles.has(f.title)).map(f => rowOf(f, now, byId))
+  // Unplanned workers, and any other live run of a planned title: nothing live is hidden.
+  const extra = facts
+    .filter(f => !titles.has(f.title) || (!seated.has(f.id) && (f.state === 'playing' || f.state === 'waiting')))
+    .map(f => rowOf(f, now, byId))
 
   const rows = [...planned, ...extra].sort((a, b) =>
     RANK[a.state] - RANK[b.state] ||

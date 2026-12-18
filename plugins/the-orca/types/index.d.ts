@@ -11,8 +11,8 @@ export type Phase = 'plan' | 'design' | 'play' | 'review' | 'close'
 
 /** One planned task; `after` holds the numbers (from 1) of the tasks it waits for. */
 export type ScoreTask = { title: string; player: CastId; kind: WorkerKind; after?: number[] }
-/** The orca's plan, as its `score` calls set it. */
-export type Score = { title: string; phase: Phase; tasks: ScoreTask[]; accepted: number; isFinished: boolean }
+/** The orca's plan, as its `score` calls set it. `startedAt`: when this flow began (absent in a score stored before it existed). */
+export type Score = { title: string; phase: Phase; tasks: ScoreTask[]; accepted: number; isFinished: boolean; startedAt?: number }
 
 /** One worker as the mod last saw it: a subagent, a side session, a Gemini run, or the main session's own wait (`id: 'main'`). */
 export type Fact = {

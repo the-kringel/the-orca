@@ -135,3 +135,27 @@ test("the main session's own wait is the orca's row, first on the stage", () => 
   expect([s.rows[0]?.id, s.rows[0]?.cast, s.rows[0]?.state]).toEqual(['main', 'orca', 'waiting'])
   expect(s.headline.startsWith('✋ Main session needs you')).toBe(true)
 })
+
+test('a waiting run keeps the seat over a later run of the same title, and the later run still shows', () => {
+  const s = buildStage({
+    now: NOW,
+    score: score([task('A')]),
+    facts: [fact('old', 'A', { state: 'waiting', waitingFor: 'Bash: git push', startedAt: NOW - 9 * MIN }), fact('new', 'A', { startedAt: NOW - 2 * MIN })],
+  })
+  expect(s.rows.map(r => [r.id, r.state, r.taskNo])).toEqual([['old', 'waiting', 1], ['new', 'playing', undefined]])
+  expect(s.headline.startsWith('✋ A needs you')).toBe(true)
+})
+
+test('a new flow starts clean: workers that finished before it began leave the stage, live ones stay', () => {
+  const flow: Score = { ...score([task('B')]), startedAt: NOW - 3 * MIN }
+  const s = buildStage({
+    now: NOW,
+    score: flow,
+    facts: [
+      fact('gone', 'Old work', { state: 'done', startedAt: NOW - 20 * MIN, endedAt: NOW - 10 * MIN }),
+      fact('still', 'Long run', { startedAt: NOW - 20 * MIN }),
+      fact('late', 'Ended in this flow', { state: 'done', startedAt: NOW - 20 * MIN, endedAt: NOW - MIN }),
+    ],
+  })
+  expect(s.rows.map(r => r.id).sort()).toEqual(['late', 'plan:1', 'still'])
+})

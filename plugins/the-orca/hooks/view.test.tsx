@@ -160,3 +160,47 @@ test('presses: Go there and Open reach the session or the agent; Stop stops it',
   expect(mcp.some(c => c.server === 'ccd_session_mgmt' && c.tool === 'stop_session' && c.args.session_id === GATES)).toBe(true)
   expect(tools.some(c => c.tool === 'TaskStop' && c.task_id === 'a2')).toBe(true)
 })
+
+test("the drawings read the clock the poll writes, so a quiet worker's age and ⚠ move on without new facts", async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const reads: string[] = []
+  on('state.get', async (_$, e, next) => {
+    const r = e as unknown as { plugin: string; key: string }
+    if (r.plugin !== PLUGIN) return next(e)
+    reads.push(r.key)
+    const values: Record<string, unknown> = { score: SCORE, facts: FACTS, now: NOW }
+    return r.key in values ? ({ value: { value: values[r.key], version: 1 } } as never) : next(e)
+  })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pane.unmount()
+  expect(reads).toContain('now')
+  reads.length = 0
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await band.unmount()
+  expect(reads).toContain('now')
+})
+
+test('a refused Stop says so and takes Stop off that row', async ($, on) => {
+  seed(on, { score: SCORE, facts: FACTS })
+  const toasts: string[] = []
+  on('mcp.call', () => ({ value: { content: [{ type: 'text', text: 'Session not found' }], isError: true } }) as never)
+  on('tool.call', () => ({ deny: 'No task found with ID: a2' }) as never)
+  on('ui.toast', (_$, e) => {
+    toasts.push(String((e as unknown as { text?: string }).text ?? JSON.stringify(e)))
+    return { value: {} } as never
+  })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pane.press({ key: `stop-${GATES}` })
+  await pane.press({ key: 'stop-a2' })
+  await pane.unmount()
+  expect(toasts.some(t => t.includes('Stopping'))).toBe(false)
+  expect(toasts.some(t => t.includes('Could not stop Tune the gates') && t.includes('Session not found'))).toBe(true)
+  expect(toasts.some(t => t.includes('Could not stop Stuck one') && t.includes('No task found'))).toBe(true)
+
+  const again = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const keys = await keysOf(again)
+  await again.unmount()
+  expect(keys).not.toContain(`stop-${GATES}`)
+  expect(keys).not.toContain('stop-a2')
+  expect(keys).toContain('open-a2')
+})

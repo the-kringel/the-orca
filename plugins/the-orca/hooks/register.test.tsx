@@ -3,6 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import type { Fact, Score } from './stage.mjs'
+import { _internal } from './register'
 
 const PLUGIN = 'the-orca'
 const SCORE = 'mcp__the-orca__score'
@@ -214,7 +215,7 @@ test('the main session waits on its own dialog until the call returns, and on an
 test("Gemini status files become facts; a running one that stopped writing fails after 15 minutes", async ($, on) => {
   const s = base(on, {}, ['fs.list', 'fs.read'])
   const files: Record<string, Record<string, unknown>> = {
-    'neon-1.json': { id: 'neon-1', provider: 'gemini', description: 'Redesign settings', model: 'gemini-4-neon-high', effort: 'high', status: 'running', startedAt: NOW - 5 * MIN, updatedAt: NOW - MIN, stepNote: 'edit_file settings.tsx' },
+    'neon-1.json': { id: 'neon-1', type: 'savvy-gemini', provider: 'gemini', description: 'Redesign settings', model: 'gemini-4-neon-high', status: 'running', startedAt: NOW - 5 * MIN, updatedAt: NOW - MIN, stepNote: 'edit_file settings.tsx' },
     'paint-1.json': { id: 'paint-1', provider: 'gemini', type: 'painter', description: 'Paint the hero', model: 'gemini-3.1-flash-image', status: 'done', startedAt: NOW - 9 * MIN, updatedAt: NOW - 8 * MIN, endedAt: NOW - 8 * MIN },
     'crash-1.json': { id: 'crash-1', provider: 'gemini', description: 'Crashed run', model: 'gemini-4-neon-low', status: 'running', startedAt: NOW - 30 * MIN, updatedAt: NOW - 16 * MIN },
     'last-week.json': { id: 'last-week', provider: 'gemini', description: 'Earlier session', model: 'gemini-4-neon-low', status: 'done', startedAt: NOW - 7 * 24 * 60 * MIN, updatedAt: NOW - 7 * 24 * 60 * MIN },
@@ -225,7 +226,7 @@ test("Gemini status files become facts; a running one that stopped writing fails
   await s.clock.advance(2000)
 
   const facts = s.state<Fact[]>('facts')
-  expect(factOf(facts, 'gemini:neon-1')).toMatchObject({ kind: 'gemini', title: 'Redesign settings', model: 'gemini-4-neon-high', state: 'playing', doing: 'edit_file settings.tsx' })
+  expect(factOf(facts, 'gemini:neon-1')).toMatchObject({ kind: 'gemini', title: 'Redesign settings', model: 'gemini-4-neon-high', effort: 'high', state: 'playing', doing: 'edit_file settings.tsx' })
   expect(factOf(facts, 'gemini:paint-1')).toMatchObject({ kind: 'painter', state: 'done', endedAt: NOW - 8 * MIN })
   expect(factOf(facts, 'gemini:crash-1')?.state).toBe('failed')
   expect(factOf(facts, 'gemini:last-week')).toBeUndefined()
@@ -269,4 +270,59 @@ test('with the default autoOpen a plain subagent leaves the stage closed', async
   await start($)
   await $.agent.spawn({ tool_use_id: 'tu-a1', prompt: 'p', description: 'Look around', subagentType: 'Explore', provider: 'engine', parentModel: 'claude-opus-5-5', background: true, fork: false } as never)
   expect(opened).toEqual([])
+})
+
+test('a waiting side session past the first 20 of the family still raises its hand', async ($, on) => {
+  const s = base(on, { CLAUDE_CODE_HOST_SESSION_ID: HOST }, ['mcp.call'])
+  const ids = Array.from({ length: 25 }, (_, i) => `local_0000${String(i).padStart(4, '0')}-aaaa-4bbb-8ccc-dddddddddddd`)
+  const rows = ids.map((sessionId, i) => ({ sessionId, title: `Run ${i}`, state: i === 24 ? 'needs_input' : 'idle', isRunning: i === 24, startedBy: HOST }))
+  on('mcp.call', async (_$, e) => {
+    const c = e as unknown as Call
+    // As the app does: most recent first, 20 unless asked for more.
+    if (c.tool === 'list_sessions') return mcpReply(rows.slice(0, Number(c.args.limit ?? 20)))
+    return mcpReply({ model: 'claude-opus-5-5', effort: 'medium' })
+  })
+  await start($)
+  await s.clock.advance(2000)
+  expect(factOf(s.state<Fact[]>('facts'), ids[24] ?? '')?.state).toBe('waiting')
+})
+
+test("a new flow keeps the last flow's finished workers off the stage, though the engine still lists them", async ($, on) => {
+  const s = base(on, {}, ['agent.list'])
+  on('agent.list', async () => ({
+    value: [agentRow({ id: 'a1', status: 'running' }), agentRow({ id: 'a3', description: 'Rename the flag', status: 'completed', startTime: NOW - 10 * MIN })],
+  }) as never)
+  await start($)
+  await s.clock.advance(2000)
+  await $.tool.call({ tool: SCORE, title: 'Flow two', phase: 'play', tasks: [{ title: 'Build the parser', player: 'chef' }] } as never)
+  await s.clock.advance(4000)
+  const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: 'the-orca-stage', props: { title: 'Stage', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as never)
+  const t = (await pane.findAll({ type: 'Text' })).map(x => x.text)
+  await pane.unmount()
+  expect(t.some(x => x.includes('Build the parser'))).toBe(true)
+  expect(t.some(x => x.includes('Rename the flag'))).toBe(false)
+})
+
+test("the main session's hand goes down when its call ends in an error", async ($, on) => {
+  const s = base(on, {}, ['tool.call'])
+  on('tool.call', async () => {
+    throw new Error('interrupted')
+  })
+  await start($)
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'git push origin main' } } as never)
+  expect(factOf(s.state<Fact[]>('facts'), 'main')?.state).toBe('waiting')
+  await Promise.resolve($.tool.call({ tool: 'Bash', command: 'git push origin main' } as never)).catch(() => undefined)
+  expect(factOf(s.state<Fact[]>('facts'), 'main')).toBeUndefined()
+})
+
+test('past 300 facts the oldest finished ones go first, never a live one', () => {
+  const done = Array.from({ length: 305 }, (_, i): Fact => ({
+    id: `d${i}`, kind: 'subagent', title: `Done ${i}`, state: 'done', startedAt: NOW - 1000 * MIN, endedAt: NOW - (400 - i) * MIN, lastActiveAt: NOW - (400 - i) * MIN,
+  }))
+  const live: Fact = { id: 'live', kind: 'session', title: 'Old but waiting', state: 'waiting', startedAt: NOW - 2000 * MIN, lastActiveAt: NOW - 2000 * MIN }
+  const kept = _internal.capFacts([live, ...done])
+  expect(kept.length).toBe(300)
+  expect(kept.some(f => f.id === 'live')).toBe(true)
+  expect(kept.some(f => f.id === 'd0')).toBe(false)
+  expect(kept.some(f => f.id === 'd304')).toBe(true)
 })

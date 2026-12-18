@@ -46,6 +46,17 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' && Number
 const effortOf = (v: unknown): string | undefined =>
   typeof v === 'string' ? v.toLowerCase() : typeof v === 'number' ? (v <= 33 ? 'low' : v <= 66 ? 'medium' : 'high') : undefined
 const isLive = (f: Fact): boolean => f.state === 'playing' || f.state === 'waiting'
+/** A Gemini model id names its effort: gemini-4-neon-high → high. */
+const effortOfModel = (model: string | undefined): string | undefined => model?.match(/-(low|medium|high|xhigh)$/)?.[1]
+
+/** Past the limit the oldest finished facts go first; live ones only when nothing else is left. */
+const capFacts = (list: Fact[]): Fact[] => {
+  if (list.length <= MAX_FACTS) return list
+  const drop = new Set(
+    list.filter(f => !isLive(f)).sort((a, b) => (a.endedAt ?? a.lastActiveAt) - (b.endedAt ?? b.lastActiveAt)).slice(0, list.length - MAX_FACTS).map(f => f.id),
+  )
+  return list.filter(f => !drop.has(f.id)).slice(-MAX_FACTS)
+}
 
 async function mcpJson($: EngineInterface, server: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const r = await $.mcp.call(server, tool, args)
@@ -76,10 +87,10 @@ const taskOf = (raw: unknown): ScoreTask | undefined => {
 }
 
 /** A new title (or any title after a finished flow) starts a new flow; other fields left out keep their value. */
-const mergeScore = (prev: Score | null, input: ScoreInput): { score: Score; isNew: boolean } => {
+const mergeScore = (prev: Score | null, input: ScoreInput, at = 0): { score: Score; isNew: boolean } => {
   const title = str(input.title)
   const isNew = !prev || prev.isFinished ? true : title !== undefined && clip(title, MAX_TITLE) !== prev.title
-  let s: Score = isNew || !prev ? { title: clip(title ?? 'Flow', MAX_TITLE), phase: 'plan', tasks: [], accepted: 0, isFinished: false } : { ...prev }
+  let s: Score = isNew || !prev ? { title: clip(title ?? 'Flow', MAX_TITLE), phase: 'plan', tasks: [], accepted: 0, isFinished: false, startedAt: at } : { ...prev }
   if (PHASES.includes(input.phase as Phase)) s = { ...s, phase: input.phase as Phase }
   if (Array.isArray(input.tasks)) s = { ...s, tasks: input.tasks.slice(0, MAX_TASKS).map(taskOf).filter((t): t is ScoreTask => !!t) }
   const accepted = num(input.accepted)
@@ -229,7 +240,7 @@ const stateOfSession = (r: SessionRow): Fact['state'] =>
 /** undefined when the app gave no list: the session facts then stay as they were. */
 async function sessionFacts($: EngineInterface, at: number, prev: Map<string, Fact>): Promise<Fact[] | undefined> {
   if (!hostId) return undefined
-  const rows = (await mcpJson($, 'ccd_session_mgmt', 'list_sessions', { linked: true }).catch(() => undefined)) as SessionRow[] | undefined
+  const rows = (await mcpJson($, 'ccd_session_mgmt', 'list_sessions', { linked: true, limit: 200 }).catch(() => undefined)) as SessionRow[] | undefined
   if (!Array.isArray(rows)) return undefined
   const byId = new Map(rows.map(r => [r.sessionId, r]))
   // Ours: started by this session, or by one of ours, at any depth.
@@ -305,7 +316,7 @@ async function geminiFacts($: EngineInterface, at: number): Promise<Fact[]> {
       kind: w.type === 'painter' ? 'painter' : 'gemini',
       title: clip(str(w.description) ?? String(w.id), MAX_TITLE),
       model: str(w.model),
-      effort: str(w.effort),
+      effort: str(w.effort) ?? effortOfModel(str(w.model)),
       state,
       doing: str(w.stepNote) ? clip(String(w.stepNote), 90) : undefined,
       startedAt: num(w.startedAt) ?? updatedAt,
@@ -335,7 +346,7 @@ async function poll($: EngineInterface): Promise<void> {
     const listed = new Set(sessions.map(f => f.id))
     for (const f of prev) if (f.kind === 'session' && f.id !== 'main' && !listed.has(f.id) && isLive(f)) next.set(f.id, { ...f, state: 'done', waitingFor: undefined, endedAt: at })
   }
-  const facts = withWaits([...next.values()], at).slice(-MAX_FACTS)
+  const facts = capFacts(withWaits([...next.values()], at))
   if (JSON.stringify(facts) !== JSON.stringify(prev)) await update($, factsAtom, () => facts)
 
   // One notification per wait of a side session: when it starts waiting, not on every poll.
@@ -454,12 +465,14 @@ const barSvg = (bar: Stage['bar'], width: number): string => {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${BAR_PX}" width="${width}" height="${BAR_PX}">${rects}</svg>`
 }
 
+/** Rows whose Stop was refused: Stop stays off them until the next reload. */
+const stopRefused = new Set<string>()
+
 /** What a row offers: none on a plan, a Gemini run or the main session itself. */
 const actionsOf = (r: Row): Action[] => {
   if (r.id === 'main' || (r.kind !== 'subagent' && r.kind !== 'session')) return []
-  if (r.state === 'waiting') return ['go', 'stop']
-  if (r.state === 'playing') return ['open', 'stop']
-  return ['open']
+  const actions: Action[] = r.state === 'waiting' ? ['go', 'stop'] : r.state === 'playing' ? ['open', 'stop'] : ['open']
+  return stopRefused.has(r.id) ? actions.filter(a => a !== 'stop') : actions
 }
 
 async function openSession($: EngineInterface, id: string): Promise<void> {
@@ -477,9 +490,20 @@ async function act($: EngineInterface, a: Action, r: Row): Promise<void> {
       else await $.ui.view({ agentId: r.id })
       return
     }
-    if (r.kind === 'session') await $.mcp.call('ccd_session_mgmt', 'stop_session', { session_id: r.id })
-    else await $.tool.call({ tool: 'TaskStop', task_id: r.id } as never)
-    $.ui.toast(`Stopping ${r.title}`)
+    // A refusal comes back as an answer, not a throw: say so, and take Stop off the row.
+    let refusal: string | undefined
+    if (r.kind === 'session') {
+      const res = await $.mcp.call('ccd_session_mgmt', 'stop_session', { session_id: r.id })
+      if (res.isError) refusal = res.content.map(b => (b as { text?: string }).text ?? '').join(' ').trim() || 'the app refused'
+    } else {
+      const res = (await $.tool.call({ tool: 'TaskStop', task_id: r.id } as never)) as { deny?: string; isError?: boolean; result?: unknown }
+      if (res.deny !== undefined) refusal = res.deny || 'refused'
+      else if (res.isError) refusal = typeof res.result === 'string' ? res.result : 'it failed'
+    }
+    if (refusal === undefined) return $.ui.toast(`Stopping ${r.title}`)
+    stopRefused.add(r.id)
+    $.ui.toast(clip(`Could not stop ${r.title}: ${refusal}`, 200))
+    $.ui.invalidate('ui.render')
   } catch {
     $.ui.toast(`Could not reach ${r.title}`)
   }
@@ -564,11 +588,10 @@ export const register: Register = (on, options) => {
   // The score is served here, as savvy-progress serves its progress tool: a report never asks for permission.
   on('tool.call', { tool: SCORE_TOOL }, async ($, e) => {
     if (e.agentId) return { result: 'ignored: only the main session keeps the score' }
-    const { score, isNew } = mergeScore(await read($, scoreAtom), e as unknown as ScoreInput)
+    const { score, isNew } = mergeScore(await read($, scoreAtom), e as unknown as ScoreInput, await $.clock.now())
     await update($, scoreAtom, () => score)
     if (isNew) {
-      // A new flow starts with a clean stage: players still on it stay.
-      await update($, factsAtom, list => list.filter(isLive))
+      // A new flow starts with a clean stage: the stage leaves out what finished before score.startedAt.
       await update($, paneAtom, () => ({ isOpen: true, isClosedByUser: false }))
       await $.ui.open({ id: PANE, title: 'Stage' }).catch(() => undefined)
     }
@@ -581,11 +604,12 @@ export const register: Register = (on, options) => {
     const at = await $.clock.now()
     if (e.agentId) activity.set(e.agentId, { doing: QUIET_TOOLS.test(e.tool) ? activity.get(e.agentId)?.doing : doingOf(e.tool, input), at })
     else await noteMainTasks($, e.tool, input).catch(() => undefined)
-    const result = await next(e)
-    // A call that returns after a dialog means the person answered it.
-    const who = e.agentId ?? 'main'
-    if (waits.delete(who)) await applyWaits($).catch(() => undefined)
-    return result
+    try {
+      return await next(e)
+    } finally {
+      // A call that ends after a dialog, answered or not, means the person is no longer asked.
+      if (waits.delete(e.agentId ?? 'main')) await applyWaits($).catch(() => undefined)
+    }
   })
 
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
@@ -618,13 +642,13 @@ export const register: Register = (on, options) => {
         await update($, factsAtom, list =>
           list.some(f => f.id === id)
             ? list
-            : [
+            : capFacts([
                 ...list,
                 {
                   id, kind: 'subagent', title: clip(e.description || e.subagentType || 'agent', MAX_TITLE), model: started.model,
                   type: e.subagentType, state: 'playing', parentId: e.parentAgentId, startedAt: at, lastActiveAt: at,
                 } satisfies Fact,
-              ].slice(-MAX_FACTS),
+              ]),
         )
         if (autoOpen === 'any' && !(await read($, paneAtom)).isClosedByUser) await openPane($)
       }
@@ -640,7 +664,8 @@ export const register: Register = (on, options) => {
     const { Box, Text, Button } = ui
     const Svg = e.surface !== 'terminal' && 'Svg' in ui ? ui.Svg : undefined
     const score = await read($, scoreAtom)
-    const now = await $.clock.now()
+    // Reading the poll's clock makes the stage redraw as time passes: ages and ⚠ move on with no new facts.
+    const now = Math.max(await read($, nowAtom), await $.clock.now())
     const stage = buildStage({ now, score, facts: await read($, factsAtom) })
     const c = stage.counts
 
@@ -727,7 +752,8 @@ export const register: Register = (on, options) => {
   // The score bar above the prompt: one segment per task, the headline, and the way to the stage.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const stage = buildStage({ now: await $.clock.now(), score: await read($, scoreAtom), facts: await read($, factsAtom) })
+    const now = Math.max(await read($, nowAtom), await $.clock.now())
+    const stage = buildStage({ now, score: await read($, scoreAtom), facts: await read($, factsAtom) })
     const c = stage.counts
     if (!c.playing && !c.waiting && !c.planned) return next(e)
     const ui = $.ui.resolve(e)
@@ -759,4 +785,4 @@ export const register: Register = (on, options) => {
 }
 
 // Exported for the tests.
-export const _internal = { mergeScore, taskOf, doingOf, moveTasks, stateOfSession, stateOfAgent }
+export const _internal = { capFacts, mergeScore, taskOf, doingOf, moveTasks, stateOfSession, stateOfAgent }
