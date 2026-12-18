@@ -252,8 +252,100 @@ g{transform-box:fill-box}
 .hd{transform-origin:50% 100%;animation:hwave .5s ease-in-out infinite}
 @keyframes hwave{0%,100%{transform:rotate(-12deg)}50%{transform:rotate(12deg)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>`
 
 export function creatureSvg(id, state, size = 48) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -1 30 30" width="${size}" height="${size}">${ART_CSS}${creature(id, state)}</svg>`
+}
+
+// ---------------------------------------------------------------------------
+// The stage scene: the orca conducts from its podium, players on stage stand in a spotlight with
+// their task number (amber when they need the person), the next ones wait in the wings, the
+// finished ones take their bow by the right curtain. Caps keep a crowded flow inside the app's limit.
+
+const STATE_HEX = { planned: '#888780', playing: '#378add', waiting: '#ef9f27', done: '#1d9e75', failed: '#e24b4a' }
+const CAPS = { wings: 4, stage: 6, bows: 4 }
+const SCENE_CSS = `<style>
+.beam{transform-box:fill-box;transform-origin:50% 0;animation:sway 4s ease-in-out infinite}
+.beam.b2{animation-delay:-2s}.beam.amber{animation:pulse 1s ease-in-out infinite}
+@keyframes sway{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg)}}
+@keyframes pulse{50%{opacity:.45}}
+.note{animation:rise 2.4s linear infinite;opacity:0}.note.n2{animation-delay:-.8s}.note.n3{animation-delay:-1.6s}
+@keyframes rise{0%{transform:translate(0,0);opacity:0}15%{opacity:1}100%{transform:translate(14px,-34px);opacity:0}}
+</style>`
+const SCENE_DEFS = `<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d1a2b"/><stop offset="1" stop-color="#100f15"/></linearGradient>
+<linearGradient id="bw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6dc" stop-opacity=".34"/><stop offset="1" stop-color="#fff6dc" stop-opacity=".04"/></linearGradient>
+<linearGradient id="ba" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f5a524" stop-opacity=".55"/><stop offset="1" stop-color="#f5a524" stop-opacity=".08"/></linearGradient>
+<radialGradient id="pw"><stop offset="0" stop-color="#fff6dc" stop-opacity=".32"/><stop offset="1" stop-color="#fff6dc" stop-opacity="0"/></radialGradient>
+<radialGradient id="pa"><stop offset="0" stop-color="#f5a524" stop-opacity=".5"/><stop offset="1" stop-color="#f5a524" stop-opacity="0"/></radialGradient>
+</defs>`
+const f1 = n => (Math.round(n * 10) / 10).toString()
+const placed = (id, state, x, y, size) =>
+  `<svg x="${f1(x)}" y="${f1(y)}" width="${f1(size)}" height="${f1(size)}" viewBox="0 -1 30 30" overflow="visible">${creature(id, state)}</svg>`
+const label = (x, y, text, attrs = '') =>
+  `<text x="${f1(x)}" y="${f1(y)}"${attrs} text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="700" fill="#e8e4da">${text}</text>`
+const more = (x, y, n) => (n > 0 ? `<g data-more="${n}">${label(x, y, `+${n}`)}</g>` : '')
+const byNo = (a, b) => (a.no ?? 1e9) - (b.no ?? 1e9)
+
+export function sceneSvg(conductor, players, width = 560) {
+  const W = Math.max(360, Math.round(width)), H = 150, floor = H - 24
+  const wings = players.filter(p => p.state === 'planned').sort(byNo)
+  const stage = players.filter(p => p.state === 'playing' || p.state === 'waiting').sort(byNo)
+  const bows = players.filter(p => p.state === 'done' || p.state === 'failed').sort(byNo)
+  const shownWings = wings.slice(0, CAPS.wings), shownStage = stage.slice(0, CAPS.stage), shownBows = bows.slice(0, CAPS.bows)
+
+  const orcaX = shownWings.length ? 22 + shownWings.length * 22 + 12 : 30
+  const left = orcaX + 64
+  const right = W - 26 - (shownBows.length ? shownBows.length * 28 + 10 : 0)
+  const step = shownStage.length ? (right - left) / shownStage.length : 0
+  const size = Math.max(28, Math.min(48, step - 4))
+
+  const out = [SCENE_CSS, SCENE_DEFS, `<rect width="${W}" height="${H}" rx="10" fill="url(#sky)"/>`]
+  out.push(`<rect x="0" y="${floor}" width="${W}" height="${H - floor}" fill="#4a3424"/>`)
+  for (let y = floor + 6; y < H - 4; y += 6) out.push(`<rect x="0" y="${y}" width="${W}" height="1" fill="#3a281b"/>`)
+  for (let x = 14, k = 0; x < W; x += 46, k++) out.push(`<rect x="${x + (k % 2) * 23}" y="${floor}" width="1" height="${H - floor - 4}" fill="#3a281b"/>`)
+  out.push(`<rect x="0" y="${H - 4}" width="${W}" height="4" fill="#2a1c12"/>`)
+
+  // Beams first, so every player stands in front of them.
+  shownStage.forEach((p, i) => {
+    const cx = left + step * (i + 0.5), amber = p.state === 'waiting'
+    out.push(`<polygon data-beam="${amber ? 'amber' : 'white'}" class="beam${amber ? ' amber' : i % 2 ? ' b2' : ''}" points="${f1(cx - 6)},10 ${f1(cx + 6)},10 ${f1(cx + 34)},${floor + 6} ${f1(cx - 34)},${floor + 6}" fill="url(#${amber ? 'ba' : 'bw'})"/>`)
+    out.push(`<ellipse cx="${f1(cx)}" cy="${floor + 4}" rx="34" ry="7" fill="url(#${amber ? 'pa' : 'pw'})"/>`)
+  })
+
+  shownWings.forEach((p, i) => out.push(placed(p.cast, 'planned', 22 + i * 22, floor - 25, 28)))
+  out.push(more(22 + shownWings.length * 11, floor - 34, wings.length - shownWings.length))
+
+  out.push(`<rect x="${orcaX - 2}" y="${floor - 9}" width="50" height="10" rx="2" fill="#5c4130"/><rect x="${orcaX - 2}" y="${floor - 9}" width="50" height="2" fill="#7a5a43"/>`)
+  out.push(placed('orca', conductor, orcaX, floor - 52, 46))
+  if (conductor === 'playing')
+    ['', ' n2', ' n3'].forEach((n, i) =>
+      out.push(`<g class="note${n}" fill="#f2e7cf"><rect x="${orcaX + 44 + i * 5}" y="${floor - 64}" width="1.6" height="8"/><ellipse cx="${f1(orcaX + 42.6 + i * 5)}" cy="${floor - 56}" rx="2.6" ry="2"/></g>`))
+
+  shownStage.forEach((p, i) => {
+    const cx = left + step * (i + 0.5)
+    out.push(placed(p.cast, p.state, cx - size / 2, floor - size + 3, size))
+    if (p.no !== undefined)
+      out.push(`<g data-no="${p.no}"><circle cx="${f1(cx + size / 2 - 2)}" cy="${f1(floor - size - 2)}" r="7.5" fill="${STATE_HEX[p.state]}"/>${label(cx + size / 2 - 2, floor - size + 1.4, p.no).replace('fill="#e8e4da"', 'fill="#141413"')}</g>`)
+  })
+  out.push(more(right - 8, floor - size - 14, stage.length - shownStage.length))
+
+  shownBows.forEach((p, i) => out.push(placed(p.cast, p.state, right + 6 + i * 28, floor - 27, 30)))
+  out.push(more(right + 6 + shownBows.length * 14, floor - 36, bows.length - shownBows.length))
+
+  // The curtains and their valance hang in front of everything.
+  for (const x0 of [0, W - 20]) for (let i = 0; i < 4; i++) out.push(`<rect x="${x0 + i * 5}" y="0" width="5" height="${floor + 2}" fill="${i % 2 ? '#6d1726' : '#8f2234'}"/>`)
+  out.push(`<rect x="0" y="0" width="${W}" height="9" fill="#8f2234"/>`)
+  for (let x = 6; x < W; x += 16) out.push(`<circle cx="${x + 2}" cy="9" r="6" fill="#8f2234"/><circle cx="${x + 2}" cy="8" r="4.5" fill="#a52a3e"/>`)
+  out.push(`<rect x="0" y="0" width="${W}" height="3" fill="#c9a24a"/>`)
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${ART_CSS}${out.join('')}</svg>`
+}
+
+/** Tiny creatures side by side, for the band above the prompt. */
+export function stripSvg(players, size = 22) {
+  const W = players.length * size
+  const inner = players.map((p, i) => placed(p.cast, p.state, i * size, 0, size)).join('')
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${size}" width="${W}" height="${size}">${ART_CSS}${inner}</svg>`
 }

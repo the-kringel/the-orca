@@ -2,7 +2,8 @@ import { expect, test } from 'claude-code/testing'
 
 import { CAST } from './cast.mjs'
 import type { CastId } from './cast.mjs'
-import { ART_CSS, creature, creatureSvg } from './art.mjs'
+import { ART_CSS, creature, creatureSvg, sceneSvg, stripSvg } from './art.mjs'
+import type { ScenePlayer } from './art.mjs'
 import type { PlayerState } from './stage.mjs'
 
 const IDS = Object.keys(CAST) as CastId[]
@@ -77,4 +78,45 @@ test('every creature in every state is well-formed XML, as the app reads it', ()
       if (problem) bad.push(`${id} ${state}: ${problem}`)
     }
   expect(bad).toEqual([])
+})
+
+const many = (re: RegExp, s: string) => (s.match(re) ?? []).length
+const CREW: ScenePlayer[] = [
+  { cast: 'racer', state: 'done', no: 1 }, { cast: 'chef', state: 'done', no: 2 },
+  { cast: 'engineer', state: 'playing', no: 3 }, { cast: 'detective', state: 'waiting', no: 4 },
+  { cast: 'painter', state: 'playing', no: 5 }, { cast: 'neon-medium', state: 'planned', no: 6 },
+  { cast: 'astronaut', state: 'failed', no: 7 }, { cast: 'pirate', state: 'playing' },
+]
+
+test('the stage scene: well-formed, the orca conducts, players on stage stand in a beam with their number, amber for one who needs you', () => {
+  const svg = sceneSvg('playing', CREW)
+  expect(xmlProblem(svg)).toBeUndefined()
+  expect(svg.includes('class="c-orca run"')).toBe(true)
+  expect(many(/class="c-/g, svg)).toBe(CREW.length + 1)
+  // on stage: engineer, detective, painter and the unplanned pirate; each in a beam, the waiting one's amber
+  expect(many(/data-beam="/g, svg)).toBe(4)
+  expect(many(/data-beam="amber"/g, svg)).toBe(1)
+  expect(['3', '4', '5'].every(n => svg.includes(`data-no="${n}"`))).toBe(true)
+  expect(svg.includes('data-no="1"')).toBe(false)
+  // the failed one keeps its broken mark; a quiet stage still has its conductor
+  expect(svg.includes('data-broken')).toBe(true)
+  expect(sceneSvg('done', []).includes('class="c-orca"')).toBe(true)
+  expect(svg.includes('prefers-reduced-motion')).toBe(true)
+})
+
+test('a crowded stage stays small enough for the app and counts who does not fit', () => {
+  const crowd: ScenePlayer[] = (['playing', 'planned', 'done'] as const).flatMap(state =>
+    Array.from({ length: 12 }, (_, i) => ({ cast: IDS[i % IDS.length]!, state, no: i + 1 })))
+  const svg = sceneSvg('playing', crowd)
+  expect(xmlProblem(svg)).toBeUndefined()
+  expect(svg.length).toBeLessThan(131072)
+  expect(many(/data-more="/g, svg)).toBe(3)
+  expect(many(/class="c-/g, svg)).toBeLessThan(20)
+})
+
+test('the strip draws tiny creatures in a row, well-formed', () => {
+  const svg = stripSvg([{ cast: 'detective', state: 'waiting' }, { cast: 'engineer', state: 'playing' }], 22)
+  expect(xmlProblem(svg)).toBeUndefined()
+  expect(svg.includes('width="44"')).toBe(true)
+  expect(many(/class="c-/g, svg)).toBe(2)
 })
