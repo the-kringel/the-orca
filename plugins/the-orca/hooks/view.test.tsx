@@ -204,3 +204,21 @@ test('a refused Stop says so and takes Stop off that row', async ($, on) => {
   expect(keys).not.toContain('stop-a2')
   expect(keys).toContain('open-a2')
 })
+
+test("the band's Stage button opens the stage, also when it is already open: it never closes it", async ($, on) => {
+  seed(on, { score: SCORE, facts: FACTS })
+  const calls: string[] = []
+  on('ui.panes', () => ({ value: [{ id: 'the-orca-stage', title: 'Stage' }] }) as never)
+  on('ui.open', () => {
+    calls.push('open')
+    return { value: { isPlaced: true } } as never
+  })
+  on('ui.close', () => {
+    calls.push('close')
+    return { value: undefined } as never
+  })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await band.press({ key: 'stage' })
+  await band.unmount()
+  expect(calls).toEqual(['open'])
+})

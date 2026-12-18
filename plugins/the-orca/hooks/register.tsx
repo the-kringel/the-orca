@@ -107,6 +107,12 @@ async function openPane($: EngineInterface): Promise<void> {
   await $.ui.open({ id: PANE, title: 'Stage' }).catch(() => undefined)
 }
 
+/** The band's Stage button: always shows the stage (its own close mark hides it), and a person's ask lifts their earlier close. */
+async function showPane($: EngineInterface): Promise<void> {
+  await update($, paneAtom, () => ({ isOpen: true, isClosedByUser: false }))
+  await $.ui.open({ id: PANE, title: 'Stage' }).catch(() => undefined)
+}
+
 async function togglePane($: EngineInterface): Promise<boolean> {
   const isOpen = (await $.ui.panes().catch(() => [])).some(p => p.id === PANE)
   if (isOpen) {
@@ -779,7 +785,7 @@ export const register: Register = (on, options) => {
             {stage.headline}
           </Text>
         </Box>
-        <Button key="stage" label="Stage" plain onPress={() => void togglePane($)} />
+        <Button key="stage" label="Stage" plain onPress={() => void showPane($)} />
       </Box>
     )
   })
