@@ -234,8 +234,9 @@ type SessionRow = {
 
 const sessionInfo = new Map<string, { model?: string; effort?: string; createdAt?: number }>()
 
+/** The sidebar mark says who waits or failed; whether a turn still runs is isRunning's to say (a finished turn can stay marked working). */
 const stateOfSession = (r: SessionRow): Fact['state'] =>
-  r.state === 'needs_input' ? 'waiting' : r.state === 'working' ? 'playing' : r.state === 'failed' ? 'failed' : r.isRunning ? 'playing' : 'done'
+  r.state === 'needs_input' ? 'waiting' : r.state === 'failed' ? 'failed' : r.isRunning ? 'playing' : 'done'
 
 /** undefined when the app gave no list: the session facts then stay as they were. */
 async function sessionFacts($: EngineInterface, at: number, prev: Map<string, Fact>): Promise<Fact[] | undefined> {

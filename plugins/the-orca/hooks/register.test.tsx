@@ -13,6 +13,7 @@ const GATES = 'local_7c1d2e3f-1111-4222-8333-944455556666'
 const DOCS = 'local_5a5a5a5a-2222-4333-8444-955566667777'
 const OLD = 'local_6b6b6b6b-3333-4444-8555-966677778888'
 const STRANGER = 'local_00000000-aaaa-4bbb-8ccc-dddddddddddd'
+const ENDED = 'local_7d7d7d7d-4444-4555-8666-977788889999'
 const NOW = Date.parse('2026-12-18T12:00:00Z')
 const MIN = 60_000
 
@@ -118,6 +119,8 @@ test("linked side sessions become facts by the app's state; other sessions stay 
     { sessionId: GATES, title: 'Tune the gates', state: 'working', isRunning: true, startedBy: RING },
     { sessionId: DOCS, title: 'Fix the docs', state: 'failed', isRunning: false, startedBy: HOST },
     { sessionId: OLD, title: 'Old work', state: 'idle', isRunning: false, startedBy: HOST },
+    // Seen live: the sidebar keeps a finished turn's row marked working; isRunning tells.
+    { sessionId: ENDED, title: 'Ask one question', state: 'working', isRunning: false, startedBy: HOST },
     { sessionId: STRANGER, title: 'Someone else', state: 'working', isRunning: true, startedBy: 'local_99999999-aaaa-4bbb-8ccc-dddddddddddd' },
   ], calls)
   await start($)
@@ -129,6 +132,7 @@ test("linked side sessions become facts by the app's state; other sessions stay 
   expect(factOf(facts, GATES)).toMatchObject({ state: 'playing', parentId: RING })
   expect(factOf(facts, DOCS)?.state).toBe('failed')
   expect(factOf(facts, OLD)?.state).toBe('done')
+  expect(factOf(facts, ENDED)?.state).toBe('done')
   expect(factOf(facts, STRANGER)).toBeUndefined()
 })
 
