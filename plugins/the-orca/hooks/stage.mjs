@@ -73,8 +73,10 @@ export function buildStage({ now, score, facts }) {
 
   const waiting = rows.filter(r => r.state === 'waiting')
   const tally = `♪ ${counts.playing} playing · ✓ ${counts.accepted}/${counts.total}`
+  // The main session's own wait is in front of the person already: the line names a worker first.
+  const named = waiting.find(r => r.id !== 'main') ?? waiting[0]
   const headline = waiting.length
-    ? `✋ ${waiting[0].title} needs you${waiting.length > 1 ? ` +${waiting.length - 1}` : ''} · ${tally}`
+    ? `✋ ${named.title} needs you${waiting.length > 1 ? ` +${waiting.length - 1}` : ''} · ${tally}`
     : tally
 
   return {

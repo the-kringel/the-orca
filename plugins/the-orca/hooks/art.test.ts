@@ -120,3 +120,33 @@ test('the strip draws tiny creatures in a row, well-formed', () => {
   expect(svg.includes('width="44"')).toBe(true)
   expect(many(/class="c-/g, svg)).toBe(2)
 })
+
+test('a crowded stage keeps the one who needs you in its amber light', () => {
+  const crew: ScenePlayer[] = [
+    ...Array.from({ length: 6 }, (_, i) => ({ cast: IDS[(i + 1) % IDS.length]!, state: 'playing' as const, no: i + 1 })),
+    { cast: 'detective', state: 'waiting', no: 7 },
+  ]
+  const svg = sceneSvg('playing', crew)
+  expect(many(/data-beam="amber"/g, svg)).toBe(1)
+  expect(svg.includes('data-no="7"')).toBe(true)
+  // shown in task order all the same
+  expect(svg.indexOf('data-no="2"')).toBeLessThan(svg.indexOf('data-no="7"'))
+  // an unplanned one that needs you counts as much
+  expect(many(/data-beam="amber"/g, sceneSvg('playing', [...crew.slice(0, 6), { cast: 'pirate', state: 'waiting' }]))).toBe(1)
+})
+
+test('the curtain call shows the players in the order given: the newest finishers first', () => {
+  const order: CastId[] = ['chef', 'racer', 'engineer', 'detective', 'astronaut', 'pirate']
+  const svg = sceneSvg('playing', order.map((cast, i) => ({ cast, state: 'done' as const, no: 6 - i })))
+  expect(order.slice(0, 4).every(c => svg.includes(`class="c-${c}"`))).toBe(true)
+  expect(order.slice(4).some(c => svg.includes(`class="c-${c}"`))).toBe(false)
+})
+
+test('before the first player starts the orca stands ready: not bowing, not greyed, not conducting', () => {
+  const svg = sceneSvg('planned', [{ cast: 'racer', state: 'planned', no: 1 }])
+  const orca = svg.match(/<g class="c-orca([^"]*)"([^>]*)>(<g data-bow)?/)
+  expect(orca).not.toBeNull()
+  expect(orca![1]).toBe('')
+  expect(orca![2]!.includes('opacity')).toBe(false)
+  expect(orca![3]).toBeUndefined()
+})

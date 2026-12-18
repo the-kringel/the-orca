@@ -723,7 +723,14 @@ export const register: Register = (on, options) => {
     const folds = await read($, foldsAtom)
     const shown = stage.rows.slice(0, MAX_ROWS)
     const inSection = (s: PlayerState) => shown.filter(r => r.state === s)
-    const conductor: PlayerState = stage.rows.some(r => r.id === 'main' && r.state === 'waiting') ? 'waiting' : c.playing || c.waiting ? 'playing' : 'done'
+    // The orca conducts while anything plays, raises its hand for its own wait, stands ready before the first player, and bows at the end.
+    const conductor: PlayerState = stage.rows.some(r => r.id === 'main' && r.state === 'waiting')
+      ? 'waiting'
+      : c.playing || c.waiting
+        ? 'playing'
+        : c.planned && !score?.isFinished
+          ? 'planned'
+          : 'done'
 
     const sprite = (r: Row, px: number) =>
       Svg && r.hasArt ? (
@@ -802,14 +809,16 @@ export const register: Register = (on, options) => {
 
     const waiting = inSection('waiting'), playing = inSection('playing'), failed = inSection('failed')
     const planned = inSection('planned'), done = inSection('done')
-    const doneCost = done.reduce((s, r) => s + (r.costUsd ?? 0), 0)
-    const doneTime = done.reduce((s, r) => s + (r.startedAt && r.endedAt ? r.endedAt - r.startedAt : 0), 0)
-    const doneLine = [`✓ ${done.length} done`, doneCost ? `≈$${doneCost.toFixed(2)}` : undefined, doneTime ? ageOf(doneTime) : undefined].filter(Boolean).join(' · ')
+    // The heads and the folded line count everyone, also past the rows shown.
+    const allDone = stage.rows.filter(r => r.state === 'done')
+    const doneCost = allDone.reduce((s, r) => s + (r.costUsd ?? 0), 0)
+    const doneTime = allDone.reduce((s, r) => s + (r.startedAt && r.endedAt ? r.endedAt - r.startedAt : 0), 0)
+    const doneLine = [`✓ ${allDone.length} done`, doneCost ? `≈$${doneCost.toFixed(2)}` : undefined, doneTime ? ageOf(doneTime) : undefined].filter(Boolean).join(' · ')
 
     const current = mainTasks.find(t => t.status === 'in_progress') ?? mainTasks.find(t => t.status !== 'completed')
     const mainDone = mainTasks.filter(t => t.status === 'completed').length
     const players = stage.rows.filter(r => r.id !== 'main').map(r => ({ cast: r.cast, state: r.state, no: r.taskNo }))
-    const sceneAlt = `Stage: ${c.playing} playing, ${c.waiting} needs you, ${c.planned} up next, ${c.done} done${c.failed ? `, ${c.failed} failed` : ''}`
+    const sceneAlt = `Stage: ${c.playing} playing, ${c.waiting} ${c.waiting === 1 ? 'needs' : 'need'} you, ${c.planned} up next, ${c.done} done${c.failed ? `, ${c.failed} failed` : ''}`
 
     return (
       <Box flexDirection="column" gap={1}>
@@ -858,23 +867,23 @@ export const register: Register = (on, options) => {
           </Box>
         )}
         {stage.rows.length === 0 && <Text dimColor>Nothing on stage yet: the orca's plan, subagents, side sessions and Gemini runs show up here.</Text>}
-        {waiting.length > 0 && head('waiting', 'Needs you', waiting.length)}
+        {waiting.length > 0 && head('waiting', 'Needs you', c.waiting)}
         {waiting.map(waitCard)}
-        {playing.length > 0 && head('playing', 'Playing', playing.length)}
+        {playing.length > 0 && head('playing', 'Playing', c.playing)}
         {playing.length > 0 && (
           <Box flexDirection="column" gap={isRoomy ? 1 : 0}>
             {playing.map(fullRow)}
           </Box>
         )}
-        {failed.length > 0 && head('failed', 'Failed', failed.length)}
+        {failed.length > 0 && head('failed', 'Failed', c.failed)}
         {failed.length > 0 && (
           <Box flexDirection="column" gap={isRoomy ? 1 : 0}>
             {failed.map(fullRow)}
           </Box>
         )}
-        {planned.length > 0 && head('planned', 'Up next', planned.length)}
+        {planned.length > 0 && head('planned', 'Up next', c.planned)}
         {planned.length > 0 && <Box flexDirection="column">{planned.map(r => shortRow(r, nextMeta(r)))}</Box>}
-        {done.length > 0 && head('done', 'Done', done.length)}
+        {done.length > 0 && head('done', 'Done', c.done)}
         {done.length > 0 && (
           <Box flexDirection="row" gap={1} alignItems="center">
             <Box flexGrow={1}>
@@ -893,14 +902,17 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     const now = Math.max(await read($, nowAtom), await $.clock.now())
-    const stage = buildStage({ now, score: await read($, scoreAtom), facts: await read($, factsAtom) })
+    const score = await read($, scoreAtom)
+    const stage = buildStage({ now, score, facts: await read($, factsAtom) })
     const c = stage.counts
-    if (!c.playing && !c.waiting && !c.planned) return next(e)
+    // Out of the way once nothing plays or waits and nothing is still to come in an open flow.
+    if (!c.playing && !c.waiting && (!c.planned || score?.isFinished)) return next(e)
     const ui = $.ui.resolve(e)
     const { Box, Text, Button } = ui
     const live = stage.rows.filter(r => r.id !== 'main' && (r.state === 'waiting' || r.state === 'playing')).slice(0, BAND_CREW)
-    const firstWaiting = stage.rows.find(r => r.state === 'waiting')
-    const goTo = stage.rows.find(r => r.state === 'waiting' && actionsOf(r).includes('go'))
+    // The worker the headline names (stage.mjs names a worker before the main session's own wait); Go there goes to that one.
+    const firstWaiting = stage.rows.find(r => r.state === 'waiting' && r.id !== 'main') ?? stage.rows.find(r => r.state === 'waiting')
+    const goTo = firstWaiting && actionsOf(firstWaiting).includes('go') ? firstWaiting : undefined
     const alt = [firstWaiting ? `${firstWaiting.title} needs you` : undefined, `${c.playing} playing`].filter(Boolean).join('; ')
     const crew =
       e.surface !== 'terminal' && 'Svg' in ui ? (

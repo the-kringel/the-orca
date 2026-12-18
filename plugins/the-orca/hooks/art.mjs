@@ -252,7 +252,6 @@ g{transform-box:fill-box}
 .hd{transform-origin:50% 100%;animation:hwave .5s ease-in-out infinite}
 @keyframes hwave{0%,100%{transform:rotate(-12deg)}50%{transform:rotate(12deg)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>`
 
 export function creatureSvg(id, state, size = 48) {
@@ -288,13 +287,16 @@ const label = (x, y, text, attrs = '') =>
   `<text x="${f1(x)}" y="${f1(y)}"${attrs} text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="700" fill="#e8e4da">${text}</text>`
 const more = (x, y, n) => (n > 0 ? `<g data-more="${n}">${label(x, y, `+${n}`)}</g>` : '')
 const byNo = (a, b) => (a.no ?? 1e9) - (b.no ?? 1e9)
+/** Who gets a place on a crowded stage: whoever needs the person first, so they are never hidden. */
+const byNeed = (a, b) => (a.state === 'waiting' ? 0 : 1) - (b.state === 'waiting' ? 0 : 1) || byNo(a, b)
 
+/** The players come in the stage's own order: the finished ones newest first, so the latest take the bow. */
 export function sceneSvg(conductor, players, width = 560) {
-  const W = Math.max(360, Math.round(width)), H = 150, floor = H - 24
+  const W = Math.max(360, Math.round(width) || 560), H = 150, floor = H - 24
   const wings = players.filter(p => p.state === 'planned').sort(byNo)
-  const stage = players.filter(p => p.state === 'playing' || p.state === 'waiting').sort(byNo)
-  const bows = players.filter(p => p.state === 'done' || p.state === 'failed').sort(byNo)
-  const shownWings = wings.slice(0, CAPS.wings), shownStage = stage.slice(0, CAPS.stage), shownBows = bows.slice(0, CAPS.bows)
+  const stage = players.filter(p => p.state === 'playing' || p.state === 'waiting')
+  const bows = players.filter(p => p.state === 'done' || p.state === 'failed')
+  const shownWings = wings.slice(0, CAPS.wings), shownStage = [...stage].sort(byNeed).slice(0, CAPS.stage).sort(byNo), shownBows = bows.slice(0, CAPS.bows)
 
   const orcaX = shownWings.length ? 22 + shownWings.length * 22 + 12 : 30
   const left = orcaX + 64
@@ -319,7 +321,9 @@ export function sceneSvg(conductor, players, width = 560) {
   out.push(more(22 + shownWings.length * 11, floor - 34, wings.length - shownWings.length))
 
   out.push(`<rect x="${orcaX - 2}" y="${floor - 9}" width="50" height="10" rx="2" fill="#5c4130"/><rect x="${orcaX - 2}" y="${floor - 9}" width="50" height="2" fill="#7a5a43"/>`)
-  out.push(placed('orca', conductor, orcaX, floor - 52, 46))
+  // Before the first player starts, the orca stands ready: the planned pose, at full strength.
+  const orca = conductor === 'planned' ? creature('orca', 'planned').replace(' opacity=".4"', '') : creature('orca', conductor)
+  out.push(`<svg x="${orcaX}" y="${floor - 52}" width="46" height="46" viewBox="0 -1 30 30" overflow="visible">${orca}</svg>`)
   if (conductor === 'playing')
     ['', ' n2', ' n3'].forEach((n, i) =>
       out.push(`<g class="note${n}" fill="#f2e7cf"><rect x="${orcaX + 44 + i * 5}" y="${floor - 64}" width="1.6" height="8"/><ellipse cx="${f1(orcaX + 42.6 + i * 5)}" cy="${floor - 56}" rx="2.6" ry="2"/></g>`))

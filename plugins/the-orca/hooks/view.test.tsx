@@ -292,3 +292,60 @@ test("the band's Stage button opens the stage, also when it is already open: it 
   await band.unmount()
   expect(calls).toEqual(['open'])
 })
+
+test('past 40 rows the sections still count everyone', async ($, on) => {
+  const many = [
+    ...Array.from({ length: 15 }, (_, i) => fact(`p${i}`, `Play ${i}`)),
+    ...Array.from({ length: 35 }, (_, i) => fact(`d${i}`, `Done ${i}`, { state: 'done', endedAt: NOW - i * 1000 })),
+  ]
+  seed(on, { score: null, facts: many })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const t = await texts(pane)
+  expect(t.some(x => x.startsWith('✓ 35 done'))).toBe(true)
+  expect(t[t.indexOf('Done') + 1]).toBe('35')
+  await pane.unmount()
+})
+
+test('before anything plays the orca stands ready on the stage instead of bowing', async ($, on) => {
+  seed(on, { score: { ...SCORE, accepted: 0 }, facts: [] })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const scene = (await pane.findAll({ type: 'Svg' })).find(e => String(e.props.alt).startsWith('Stage:'))
+  const orca = String(scene?.props.source).match(/<g class="c-orca([^"]*)"([^>]*)>(<g data-bow)?/)
+  await pane.unmount()
+  expect(orca?.[3]).toBeUndefined()
+  expect(orca?.[2]?.includes('opacity')).toBe(false)
+})
+
+test("the band names a worker before the main session's own wait, and its Go there goes to that worker", async ($, on) => {
+  const main: Fact = { id: 'main', kind: 'session', title: 'Main session', state: 'waiting', waitingFor: 'Bash', startedAt: NOW - 10 * MIN, lastActiveAt: NOW - 10 * MIN }
+  seed(on, { score: SCORE, facts: [main, ...FACTS] })
+  const mcp: { args: Record<string, unknown> }[] = []
+  on('mcp.call', (_$, e) => {
+    mcp.push(e as never)
+    return { value: { content: [{ type: 'text', text: 'ok' }], isError: false } } as never
+  })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await band.find({ type: 'Text', text: /^✋ Ring IV balance needs you \+1/ })).toBeDefined()
+  await band.press({ key: 'band-go' })
+  await band.unmount()
+  expect(mcp[0]?.args.session_id).toBe(RING)
+})
+
+test("the scene's words agree in number", async ($, on) => {
+  seed(on, { score: SCORE, facts: [...FACTS, fact('a7', 'Second wait', { state: 'waiting', waitingFor: 'Bash' })] })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const scene = (await pane.findAll({ type: 'Svg' })).find(e => String(e.props.alt).startsWith('Stage:'))
+  await pane.unmount()
+  expect(String(scene?.props.alt)).toContain('2 need you')
+})
+
+test('a finished flow takes the band away, even with a planned task that never ran', async ($, on) => {
+  seed(on, { score: { ...SCORE, isFinished: true }, facts: [fact('a1', 'Build the parser', { state: 'done', endedAt: NOW - MIN })] })
+  on('ui.render', ($, e) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await band.find({ type: 'Button', key: 'stage' })).toBeUndefined()
+  await band.unmount()
+})
