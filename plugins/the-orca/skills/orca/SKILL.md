@@ -28,15 +28,16 @@ Task from the user: $ARGUMENTS
 
 1. Read what the request needs: relevant files, CLAUDE.md, recent git history. Use an Explore subagent only for wide searches. No project in the directory means a **new project**: section 1a first.
 2. Decide whether the task **touches design** (visible UI, layout, copy users see, interaction flow, colors, type, spacing). If yes, section 2 before any implementation.
-3. Break the work into **tasks**, each with a brief (section 4), its dependencies, a seat (section 3) and a kind (section 5). When the result has a UI or touches real devices, accounts or data, the last task is a **live check with you**: you and the user try it before the flow closes.
-4. Present the plan compactly: numbered tasks, seat, kind, order. Ask if any reading of the request would lead to materially different work; otherwise go.
+3. **Tools:** check whether the work needs plugins, skills, MCP servers or connectors this session lacks (a stack, service, engine or file type that no loaded skill or server covers). Look first in the harness inventory if the user's CLAUDE.md names one, then `SearchPlugins` / `SearchSkills`, then the open skills directory `https://skills.sh/api/search?q=<words>` (read-only JSON; prefer official publishers and 1k+ installs). Put what fits in the plan with its source, scope (project unless most projects need it) and context cost. Never install unasked; read a skill's files before installing it.
+4. Break the work into **tasks**, each with a brief (section 4), its dependencies, a seat (section 3) and a kind (section 5). When the result has a UI or touches real devices, accounts or data, the last task is a **live check with you**: you and the user try it before the flow closes.
+5. Present the plan compactly: numbered tasks, seat, kind, order, and any tools to enable. Ask if any reading of the request would lead to materially different work; otherwise go.
 
 ## 1a. New project
 
 No delegation until the spec is approved: players cannot see this chat, so the spec lives in files.
 1. `git init` if needed, with a stack-appropriate `.gitignore`; commit after the docs, after the scaffold and after each accepted task. Never push unasked.
 2. Ask in one batch what the request leaves open: platform and stack, users, MVP boundary, non-goals, hard constraints.
-3. Write `docs/SPEC.md` (goals, non-goals, stack with versions, architecture, data model, integrations, key flows, MVP done), `docs/PLAN.md` (ordered tasks with brief, seat, dependencies and check; task 1 is the scaffold, alone), a `CLAUDE.md` of 20 to 40 lines (exact commands, non-obvious conventions, pointers) and `filemap.md` (one line per directory and key file).
+3. Once the stack is settled, run the tools check (section 1, step 3). Write `docs/SPEC.md` (goals, non-goals, stack with versions, tools to enable, architecture, data model, integrations, key flows, MVP done), `docs/PLAN.md` (ordered tasks with brief, seat, dependencies and check; task 1 is the scaffold, alone), a `CLAUDE.md` of 20 to 40 lines (exact commands, non-obvious conventions, pointers) and `filemap.md` (one line per directory and key file).
 4. With UI, do section 2 now. Show SPEC.md and PLAN.md in summary and wait for approval; then the scaffold, its review, a commit, and the rest by dependency order.
 
 ## 2. Design (orca only)
