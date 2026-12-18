@@ -7,7 +7,7 @@
       "name": "the-orca",
       "source": "./plugins/the-orca",
       "description": "/orca <task> conducts Opus, Fable and Gemini Neon players; a live stage panel and score bar show who plays, how far along it is and who needs your approval.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "category": "mod"
     }
   ]
