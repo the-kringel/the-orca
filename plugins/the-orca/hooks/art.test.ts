@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { CAST } from './cast.mjs'
 import type { CastId } from './cast.mjs'
-import { ART_CSS, creature, creatureSvg, sceneSvg, stripSvg } from './art.mjs'
+import { ART_CSS, creature, creatureSvg, sceneSvg } from './art.mjs'
 import type { ScenePlayer } from './art.mjs'
 import type { PlayerState } from './stage.mjs'
 
@@ -114,13 +114,6 @@ test('a crowded stage stays small enough for the app and counts who does not fit
   expect(svg.length).toBeLessThan(131072)
   expect(many(/data-more="/g, svg)).toBe(3)
   expect(many(/class="c-/g, svg)).toBeLessThan(20)
-})
-
-test('the strip draws tiny creatures in a row, well-formed', () => {
-  const svg = stripSvg([{ cast: 'detective', state: 'waiting' }, { cast: 'engineer', state: 'playing' }], 22)
-  expect(xmlProblem(svg)).toBeUndefined()
-  expect(svg.includes('width="44"')).toBe(true)
-  expect(many(/class="c-/g, svg)).toBe(2)
 })
 
 test('a crowded stage keeps the one who needs you in its amber light', () => {

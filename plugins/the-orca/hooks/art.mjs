@@ -350,10 +350,3 @@ export function sceneSvg(conductor, players, width = 560) {
   out.push(`<rect x="0" y="0" width="${W}" height="3" fill="#c9a24a"/>`)
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${ART_CSS}${out.join('')}</svg>`
 }
-
-/** Tiny creatures side by side, for the band above the prompt. */
-export function stripSvg(players, size = 22) {
-  const W = players.length * size
-  const inner = players.map((p, i) => placed(p.cast, p.state, i * size, 0, size)).join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${size}" width="${W}" height="${size}">${ART_CSS}${inner}</svg>`
-}

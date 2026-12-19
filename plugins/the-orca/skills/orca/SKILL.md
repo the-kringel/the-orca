@@ -1,6 +1,6 @@
 ---
 name: orca
-description: Conduct a delivery flow as the orca. The main session plans, owns design, hands each task to the right seat (Opus racer, chef, engineer, detective, Fable astronaut, Gemini Neon, the Blob Ross painter) as a subagent or a side session with a need-to-know brief, reviews everything that comes back, and keeps the stage and the score bar current. Invoke with /the-orca:orca <task>.
+description: Conduct a delivery flow as the orca. The main session plans, owns design, hands each task to the right seat (Opus racer, chef, engineer, detective, Fable astronaut, Gemini Neon, the Blob Ross painter) as a subagent or a side session with a need-to-know brief, reviews everything that comes back, and keeps the stage current. Invoke with /the-orca:orca <task>.
 disable-model-invocation: true
 argument-hint: <task>
 ---

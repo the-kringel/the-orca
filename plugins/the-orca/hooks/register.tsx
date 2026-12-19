@@ -1,5 +1,5 @@
 // the-orca: gathers what every player is doing and keeps it in $.state, for the stage
-// pane and the score bar to draw. It instruments no worker; every fact comes from what
+// pane to draw. It instruments no worker; every fact comes from what
 // the engine and the app report by themselves:
 //
 // - subagents: `$.agent.list()` (model, effort, parent, cost) and their tool calls;
@@ -11,7 +11,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Folds, MainTask, Pane } from '../types'
-import { creatureSvg, sceneSvg, stripSvg } from './art.mjs'
+import { creatureSvg, sceneSvg } from './art.mjs'
 import { CAST } from './cast.mjs'
 import type { CastId } from './cast.mjs'
 import { buildStage } from './stage.mjs'
@@ -129,12 +129,6 @@ const scoreText = (score: Score | null, stage?: Stage): string => {
 
 async function openPane($: EngineInterface): Promise<void> {
   await update($, paneAtom, p => ({ ...p, isOpen: true }))
-  await $.ui.open({ id: PANE, title: 'Stage' }).catch(() => undefined)
-}
-
-/** The band's Stage button: always shows the stage (its own close mark hides it), and a person's ask lifts their earlier close. */
-async function showPane($: EngineInterface): Promise<void> {
-  await update($, paneAtom, () => ({ isOpen: true, isClosedByUser: false }))
   await $.ui.open({ id: PANE, title: 'Stage' }).catch(() => undefined)
 }
 
@@ -447,14 +441,11 @@ async function noteMainTasks($: EngineInterface, tool: string, input: Record<str
 // ---------------------------------------------------------------------------
 // The drawing's words, colors and presses
 
-/** Creature sizes: a row, a short row, the band's strip; the scene's width; the header's bar. */
+/** Creature sizes: a row, a short row; the scene's width; the header's bar. */
 const ROW_PX = 32
 const SMALL_PX = 24
-const STRIP_PX = 22
 const SCENE_PX = 560
 const HEAD_BAR_PX = 240
-/** Who the band shows: the first few on stage. */
-const BAND_CREW = 4
 const WAIT_TINT = '#f5a52414'
 const CHIP_TEXT = '#9cc3f5'
 const CHIP_FILL = '#2e3b52'
@@ -595,7 +586,7 @@ export const register: Register = (on, options) => {
     await $.tool.register({
       name: 'score',
       description:
-        "The orca's score: report the /orca flow's plan to the stage and the score bar. Call it after presenting the plan " +
+        "The orca's score: report the /orca flow's plan to the stage. Call it after presenting the plan " +
         '(title, phase, tasks), each time a task is accepted (accepted), when the phase changes or the plan changes (tasks), ' +
         'and once at the end with finished: true. Fields left out keep their value. A new title renames the flow; a new title ' +
         'with a plan that shares no task starts a new flow, as does any call after finished. With no fields it reads the plan back. ' +
@@ -951,49 +942,6 @@ export const register: Register = (on, options) => {
         )}
         {done.length > 0 && folds.isDoneOpen && <Box flexDirection="column">{done.map(r => shortRow(r, doneMeta(r)))}</Box>}
         {stage.rows.length > shown.length && <Text dimColor>+{stage.rows.length - shown.length} more</Text>}
-      </Box>
-    )
-  })
-
-  // The band above the prompt: who is on stage as tiny creatures, the headline, Go there, and the way to the stage.
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props.hasSurvey) return next(e)
-    const now = Math.max(await read($, nowAtom), await $.clock.now())
-    const score = await read($, scoreAtom)
-    const stage = buildStage({ now, score, facts: await read($, factsAtom) })
-    const c = stage.counts
-    // Out of the way once nothing plays or waits and nothing is still to come in an open flow.
-    if (!c.playing && !c.waiting && (!c.planned || score?.isFinished)) return next(e)
-    const ui = $.ui.resolve(e)
-    const { Box, Text, Button } = ui
-    const live = stage.rows.filter(r => r.id !== 'main' && (r.state === 'waiting' || r.state === 'playing')).slice(0, BAND_CREW)
-    // The worker the headline names (stage.mjs names a worker before the main session's own wait); Go there goes to that one.
-    const firstWaiting = stage.rows.find(r => r.state === 'waiting' && r.id !== 'main') ?? stage.rows.find(r => r.state === 'waiting')
-    const goTo = firstWaiting && actionsOf(firstWaiting).includes('go') ? firstWaiting : undefined
-    const alt = [firstWaiting ? `${firstWaiting.title} needs you` : undefined, `${c.playing} playing`].filter(Boolean).join('; ')
-    const crew =
-      e.surface !== 'terminal' && 'Svg' in ui ? (
-        live.length > 0 && (
-          <ui.Svg
-            source={stripSvg(live.map(r => ({ cast: r.cast, state: r.state })), STRIP_PX)}
-            alt={alt}
-            width={live.length * STRIP_PX}
-            height={STRIP_PX}
-          />
-        )
-      ) : (
-        <Box flexDirection="row">{glyphSegments(stage).map(g => <Text key={`bar-${g.state}`} color={STATE_COLOR[g.state]}>{g.text}</Text>)}</Box>
-      )
-    return (
-      <Box flexDirection="row" gap={1} alignItems="center">
-        {crew}
-        <Box flexGrow={1}>
-          <Text color={c.waiting ? STATE_COLOR.waiting : undefined} wrap="truncate-end">
-            {stage.headline}
-          </Text>
-        </Box>
-        {goTo && <Button key="band-go" label="Go there" variant="primary" onPress={() => void act($, 'go', goTo)} />}
-        <Button key="stage" label="Stage" plain onPress={() => void showPane($)} />
       </Box>
     )
   })
