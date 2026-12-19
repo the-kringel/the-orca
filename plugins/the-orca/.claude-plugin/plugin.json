@@ -1,7 +1,7 @@
 {
   "name": "the-orca",
-  "version": "0.2.1",
-  "description": "/orca <task> conducts Opus, Fable and Gemini Neon players as subagents and side sessions; a live stage panel and score bar show who plays, how far along it is and who needs your approval.",
+  "version": "0.3.0",
+  "description": "/orca <task> conducts Opus, Fable and Gemini Neon players as subagents and side sessions; a live stage panel shows who plays, how far along it is and who needs your approval.",
   "author": { "name": "the-kringel", "url": "https://github.com/the-kringel" },
   "userConfig": {
     "autoOpen": {

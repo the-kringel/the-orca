@@ -13,7 +13,7 @@ const PANE = {
   plugin: PLUGIN, component: 'Pane', requestId: 'the-orca-stage',
   props: { title: 'Stage', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
 } as const
-const BAND = {
+const ABOVE_PROMPT = {
   plugin: PLUGIN, component: 'AbovePrompt',
   props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 10 }, view: {} },
 } as const
@@ -49,7 +49,7 @@ const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text: str
 const keysOf = async (ui: { findAll: (q: { type: string }) => Promise<{ key: string | undefined }[]> }) =>
   (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(k => /^(go|open|stop)-/.test(k)).sort()
 
-test('a waiting side session leads the stage with a raised hand and Go there, and the band names it', async ($, on) => {
+test('a waiting side session leads the stage with a raised hand and Go there', async ($, on) => {
   seed(on, { score: SCORE, facts: FACTS })
   for (const surface of ['desktop', 'terminal'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
@@ -59,11 +59,6 @@ test('a waiting side session leads the stage with a raised hand and Go there, an
     expect(first).toBeLessThan(t.findIndex(x => x.includes('Build the parser')))
     expect((await pane.find({ type: 'Button', key: `go-${RING}` }))?.text).toBe('Go there')
     await pane.unmount()
-
-    const band = await $.ui.mount({ ...BAND, surface })
-    expect((await band.find({ type: 'Text', text: /^✋ Ring IV balance needs you/ }))).toBeDefined()
-    expect((await band.find({ type: 'Button', key: 'stage' }))?.text).toBe('Stage')
-    await band.unmount()
   }
 })
 
@@ -127,23 +122,6 @@ test('the dock draws the live stage with the orca and the players by number; the
   await term.unmount()
 })
 
-test('the band shows who is on stage as tiny creatures, and its Go there reaches the one who needs you', async ($, on) => {
-  seed(on, { score: SCORE, facts: FACTS })
-  const mcp: { server: string; tool: string; args: Record<string, unknown> }[] = []
-  on('mcp.call', (_$, e) => {
-    mcp.push(e as never)
-    return { value: { content: [{ type: 'text', text: 'ok' }], isError: false } } as never
-  })
-  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  const strip = (await band.findAll({ type: 'Svg' }))[0]
-  expect(String(strip?.props.source).includes('c-detective') || String(strip?.props.source).includes('class="c-')).toBe(true)
-  expect(String(strip?.props.alt)).toContain('Ring IV balance needs you')
-  expect((await band.find({ type: 'Button', key: 'band-go' }))?.text).toBe('Go there')
-  await band.press({ key: 'band-go' })
-  await band.unmount()
-  expect(mcp[0]).toMatchObject({ server: 'ccd_window', tool: 'open_session_in', args: { session_id: RING } })
-})
-
 test('buttons follow the row: none on a plan or a Gemini run, Open and Stop on a playing worker', async ($, on) => {
   seed(on, { score: SCORE, facts: FACTS })
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -189,18 +167,6 @@ test("the main session shows one line, its current task and count; Show opens it
   await pane.unmount()
 })
 
-test('with nothing playing, waiting or planned the band stays out', async ($, on) => {
-  seed(on, { score: null, facts: [fact('a9', 'Old work', { state: 'done', endedAt: NOW - MIN })] })
-  // Beneath the plugin, the engine's own band: what the plugin passes on to.
-  on('ui.render', ($, e) => {
-    const { Box } = $.ui.resolve(e)
-    return <Box />
-  })
-  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await band.find({ type: 'Button', key: 'stage' })).toBeUndefined()
-  await band.unmount()
-})
-
 test('presses: Go there and Open reach the session or the agent; Stop stops it', async ($, on) => {
   seed(on, { score: SCORE, facts: FACTS })
   const mcp: { server: string; tool: string; args: Record<string, unknown> }[] = []
@@ -231,7 +197,7 @@ test('presses: Go there and Open reach the session or the agent; Stop stops it',
   expect(tools.some(c => c.tool === 'TaskStop' && c.task_id === 'a2')).toBe(true)
 })
 
-test("the drawings read the clock the poll writes, so a quiet worker's age and ⚠ move on without new facts", async ($, on) => {
+test("the stage reads the clock the poll writes, so a quiet worker's age and ⚠ move on without new facts", async ($, on) => {
   mock.clock(on, { now: NOW })
   const reads: string[] = []
   on('state.get', async (_$, e, next) => {
@@ -243,10 +209,6 @@ test("the drawings read the clock the poll writes, so a quiet worker's age and �
   })
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pane.unmount()
-  expect(reads).toContain('now')
-  reads.length = 0
-  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  await band.unmount()
   expect(reads).toContain('now')
 })
 
@@ -275,24 +237,6 @@ test('a refused Stop says so and takes Stop off that row', async ($, on) => {
   expect(keys).toContain('open-a2')
 })
 
-test("the band's Stage button opens the stage, also when it is already open: it never closes it", async ($, on) => {
-  seed(on, { score: SCORE, facts: FACTS })
-  const calls: string[] = []
-  on('ui.panes', () => ({ value: [{ id: 'the-orca-stage', title: 'Stage' }] }) as never)
-  on('ui.open', () => {
-    calls.push('open')
-    return { value: { isPlaced: true } } as never
-  })
-  on('ui.close', () => {
-    calls.push('close')
-    return { value: undefined } as never
-  })
-  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  await band.press({ key: 'stage' })
-  await band.unmount()
-  expect(calls).toEqual(['open'])
-})
-
 test('past 40 rows the sections still count everyone', async ($, on) => {
   const many = [
     ...Array.from({ length: 15 }, (_, i) => fact(`p${i}`, `Play ${i}`)),
@@ -316,21 +260,6 @@ test('before anything plays the orca stands ready on the stage, without the done
   expect(orca?.[2]?.includes('opacity')).toBe(false)
 })
 
-test("the band names a worker before the main session's own wait, and its Go there goes to that worker", async ($, on) => {
-  const main: Fact = { id: 'main', kind: 'session', title: 'Main session', state: 'waiting', waitingFor: 'Bash', startedAt: NOW - 10 * MIN, lastActiveAt: NOW - 10 * MIN }
-  seed(on, { score: SCORE, facts: [main, ...FACTS] })
-  const mcp: { args: Record<string, unknown> }[] = []
-  on('mcp.call', (_$, e) => {
-    mcp.push(e as never)
-    return { value: { content: [{ type: 'text', text: 'ok' }], isError: false } } as never
-  })
-  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await band.find({ type: 'Text', text: /^✋ Ring IV balance needs you \+1/ })).toBeDefined()
-  await band.press({ key: 'band-go' })
-  await band.unmount()
-  expect(mcp[0]?.args.session_id).toBe(RING)
-})
-
 test("the scene's words agree in number", async ($, on) => {
   seed(on, { score: SCORE, facts: [...FACTS, fact('a7', 'Second wait', { state: 'waiting', waitingFor: 'Bash' })] })
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -339,13 +268,17 @@ test("the scene's words agree in number", async ($, on) => {
   expect(String(scene?.props.alt)).toContain('2 need you')
 })
 
-test('a finished flow takes the band away, even with a planned task that never ran', async ($, on) => {
-  seed(on, { score: { ...SCORE, isFinished: true }, facts: [fact('a1', 'Build the parser', { state: 'done', endedAt: NOW - MIN })] })
+test('above the prompt the plugin draws nothing, even while a player needs you', async ($, on) => {
+  seed(on, { score: SCORE, facts: FACTS })
+  // Beneath the plugin, the engine's own drawing: what has to come through untouched.
   on('ui.render', ($, e) => {
-    const { Box } = $.ui.resolve(e)
-    return <Box />
+    const { Text } = $.ui.resolve(e)
+    return <Text>the engine's own</Text>
   })
-  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await band.find({ type: 'Button', key: 'stage' })).toBeUndefined()
-  await band.unmount()
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const above = await $.ui.mount({ ...ABOVE_PROMPT, surface })
+    expect(await texts(above)).toEqual(["the engine's own"])
+    expect(await above.findAll({ type: 'Button' })).toEqual([])
+    await above.unmount()
+  }
 })
