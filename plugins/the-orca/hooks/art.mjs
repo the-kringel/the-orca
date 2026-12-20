@@ -263,11 +263,33 @@ export function creatureSvg(id, state, size = 48) {
 }
 
 // ---------------------------------------------------------------------------
+// The ledger: the header's bar, one segment per plan task in plan order. Accepted is solid green,
+// in review hatched green, to come an outline; playing, waiting and failed are filled in their colour.
+
+export function ledgerSvg(states, width = 240, height = 10) {
+  const n = Math.max(1, states.length)
+  const gap = width / n > 6 ? 2 : 0
+  const w = Math.max(1, (width - gap * (n - 1)) / n)
+  const inset = (x, fill, stroke) =>
+    `<rect x="${f1(x + 0.5)}" y="0.5" width="${f1(Math.max(0.5, w - 1))}" height="${height - 1}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`
+  const seg = (state, i) => {
+    const x = i * (w + gap)
+    if (state === 'planned') return inset(x, 'none', STATE_HEX.planned)
+    if (state === 'review') return inset(x, 'url(#rv)', STATE_HEX.review)
+    return `<rect x="${f1(x)}" y="0" width="${f1(w)}" height="${height}" rx="2" fill="${STATE_HEX[state] ?? STATE_HEX.planned}"/>`
+  }
+  const defs = states.includes('review')
+    ? `<defs><pattern id="rv" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="${STATE_HEX.review}33"/><rect width="1.5" height="4" fill="${STATE_HEX.review}"/></pattern></defs>`
+    : ''
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${defs}${states.map(seg).join('')}</svg>`
+}
+
+// ---------------------------------------------------------------------------
 // The stage scene: the orca conducts from its podium, players on stage stand in a spotlight with
 // their task number (amber when they need the person), the next ones wait in the wings, the
-// finished ones stand by the right curtain with their tick. Caps keep a crowded flow inside the app's limit.
+// finished ones stand by the right curtain, with their tick once accepted. Caps keep a crowded flow inside the app's limit.
 
-const STATE_HEX = { planned: '#888780', playing: '#378add', waiting: '#ef9f27', done: '#1d9e75', failed: '#e24b4a' }
+const STATE_HEX = { planned: '#888780', playing: '#378add', waiting: '#ef9f27', review: '#1d9e75', done: '#1d9e75', failed: '#e24b4a' }
 const CAPS = { wings: 4, stage: 6, bows: 4 }
 const SCENE_CSS = `<style>
 .beam{transform-box:fill-box;transform-origin:50% 0;animation:sway 4s ease-in-out infinite}
@@ -299,7 +321,8 @@ export function sceneSvg(conductor, players, width = 560) {
   const W = Math.max(360, Math.round(width) || 560), H = 150, floor = H - 24
   const wings = players.filter(p => p.state === 'planned').sort(byNo)
   const stage = players.filter(p => p.state === 'playing' || p.state === 'waiting')
-  const bows = players.filter(p => p.state === 'done' || p.state === 'failed')
+  // Back from work: in review (no tick until the orca accepts it), accepted, or failed.
+  const bows = players.filter(p => p.state === 'review' || p.state === 'done' || p.state === 'failed')
   const shownWings = wings.slice(0, CAPS.wings), shownStage = [...stage].sort(byNeed).slice(0, CAPS.stage).sort(byNo), shownBows = bows.slice(0, CAPS.bows)
 
   const orcaX = shownWings.length ? 22 + shownWings.length * 22 + 12 : 30

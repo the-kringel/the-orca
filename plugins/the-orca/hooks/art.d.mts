@@ -8,3 +8,5 @@ export function creatureSvg(id: CastId, state: PlayerState, size?: number): stri
 /** One player as the stage scene draws it: its seat, its state, its task number. */
 export type ScenePlayer = { cast: CastId; state: PlayerState; no?: number }
 export function sceneSvg(conductor: PlayerState, players: ScenePlayer[], width?: number): string
+/** The header's bar: one segment per plan task, in plan order. */
+export function ledgerSvg(states: PlayerState[], width?: number, height?: number): string

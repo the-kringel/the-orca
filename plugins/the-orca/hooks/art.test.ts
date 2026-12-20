@@ -2,12 +2,12 @@ import { expect, test } from 'claude-code/testing'
 
 import { CAST } from './cast.mjs'
 import type { CastId } from './cast.mjs'
-import { ART_CSS, creature, creatureSvg, sceneSvg } from './art.mjs'
+import { ART_CSS, creature, creatureSvg, ledgerSvg, sceneSvg } from './art.mjs'
 import type { ScenePlayer } from './art.mjs'
 import type { PlayerState } from './stage.mjs'
 
 const IDS = Object.keys(CAST) as CastId[]
-const STATES: PlayerState[] = ['planned', 'playing', 'waiting', 'done', 'failed']
+const STATES: PlayerState[] = ['planned', 'playing', 'waiting', 'review', 'done', 'failed']
 
 test('every creature draws in every state', () => {
   for (const id of IDS) for (const s of STATES) expect(creature(id, s).includes('<path')).toBe(true)
@@ -75,7 +75,7 @@ const xmlProblem = (svg: string): string | undefined => {
 test('every creature in every state is well-formed XML, as the app reads it', () => {
   const bad: string[] = []
   for (const id of Object.keys(CAST) as CastId[])
-    for (const state of ['planned', 'playing', 'waiting', 'done', 'failed'] as const) {
+    for (const state of STATES) {
       const problem = xmlProblem(creatureSvg(id, state, 40))
       if (problem) bad.push(`${id} ${state}: ${problem}`)
     }
@@ -83,6 +83,27 @@ test('every creature in every state is well-formed XML, as the app reads it', ()
 })
 
 const many = (re: RegExp, s: string) => (s.match(re) ?? []).length
+
+test('the ledger: well-formed, one segment per task in plan order, review hatched, to come an outline', () => {
+  const svg = ledgerSvg(['done', 'done', 'review', 'playing', 'waiting', 'planned'], 240, 10)
+  expect(xmlProblem(svg)).toBeUndefined()
+  expect(many(/<rect x=/g, svg)).toBe(6)
+  expect(many(/fill="url\(#rv\)"/g, svg)).toBe(1)
+  expect(many(/fill="none"/g, svg)).toBe(1)
+  expect(svg.indexOf('#ef9f27')).toBeGreaterThan(svg.indexOf('#378add'))
+  // No review, no pattern; two hundred tasks still fit and stay well-formed.
+  expect(ledgerSvg(['planned', 'done']).includes('<pattern')).toBe(false)
+  const wide = ledgerSvg(Array.from({ length: 200 }, (_, i) => STATES[i % STATES.length]!))
+  expect(xmlProblem(wide)).toBeUndefined()
+  expect(wide.length < 131072).toBe(true)
+})
+
+test('a player back in review stands by the curtain without the tick; accepted ones wear it', () => {
+  const svg = sceneSvg('playing', [{ cast: 'chef', state: 'review', no: 1 }, { cast: 'racer', state: 'done', no: 2 }])
+  expect(xmlProblem(svg)).toBeUndefined()
+  expect(many(/data-beam="/g, svg)).toBe(0)
+  expect(many(/data-check/g, svg)).toBe(1)
+})
 const CREW: ScenePlayer[] = [
   { cast: 'racer', state: 'done', no: 1 }, { cast: 'chef', state: 'done', no: 2 },
   { cast: 'engineer', state: 'playing', no: 3 }, { cast: 'detective', state: 'waiting', no: 4 },

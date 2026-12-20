@@ -32,7 +32,7 @@ const FACTS: Fact[] = [
   fact('gemini:paint-1', 'Paint the hero', { kind: 'painter', model: 'gemini-3.1-flash-image', effort: undefined, state: 'done', endedAt: NOW - MIN }),
 ]
 const SCORE: Score = {
-  title: 'Ship the parser', phase: 'play', accepted: 1, isFinished: false,
+  title: 'Ship the parser', phase: 'play', isFinished: false,
   tasks: [{ title: 'Build the parser', player: 'chef', kind: 'subagent' }, { title: 'Write the docs', player: 'racer', kind: 'subagent' }],
 }
 
@@ -54,10 +54,11 @@ test('a waiting side session leads the stage with a raised hand and Go there', a
   for (const surface of ['desktop', 'terminal'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     const t = await texts(pane)
-    const first = t.findIndex(x => x.startsWith('✋'))
-    expect(t[first]).toBe('✋ Ring IV balance')
-    expect(first).toBeLessThan(t.findIndex(x => x.includes('Build the parser')))
+    // The header's sentence names the wait first, then its card leads the sections.
+    expect(t.filter(x => x.startsWith('✋'))).toEqual(['✋ Ring IV balance needs you', '✋ Ring IV balance'])
+    expect(t.indexOf('✋ Ring IV balance')).toBeLessThan(t.findIndex(x => x.includes('Build the parser')))
     expect((await pane.find({ type: 'Button', key: `go-${RING}` }))?.text).toBe('Go there')
+    expect((await pane.find({ type: 'Button', key: `say-go-${RING}` }))?.text).toBe('Go there')
     await pane.unmount()
   }
 })
@@ -85,9 +86,49 @@ test('the stage sorts its players under Needs you, Playing, Up next and Done', a
     expect(t.indexOf('✋ Ring IV balance')).toBeGreaterThan(at[0]!)
     expect(t.indexOf('✋ Ring IV balance')).toBeLessThan(at[1]!)
     expect(t.findIndex(x => x.includes('Write the docs'))).toBeGreaterThan(at[2]!)
-    expect(t.some(x => x.includes('✋ 1 needs you'))).toBe(true)
     await pane.unmount()
   }
+})
+
+test('the header: the title with n of m, the ledger with plan tasks alone, and one sentence; no tally, no phase chip', async ($, on) => {
+  seed(on, { score: SCORE, facts: FACTS })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const t = await texts(pane)
+  expect(t.slice(0, 3)).toEqual(['Ship the parser', '0 of 2', '✋ Ring IV balance needs you'])
+  expect(t.some(x => x.startsWith('♪') || x.includes('✓ 0/2') || x.trim() === 'play')).toBe(false)
+  const bar = (await pane.findAll({ type: 'Svg' })).find(e => String(e.props.alt).endsWith('accepted'))
+  expect(bar?.props.alt).toBe('0 of 2 accepted')
+  // Two plan tasks, two segments: the helpers and the side sessions stay out of the bar.
+  expect((String(bar?.props.source).match(/<rect x=/g) ?? []).length).toBe(2)
+  await pane.unmount()
+
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await texts(term)).slice(0, 4)).toEqual(['Ship the parser', '0 of 2', '■', '□'])
+  await term.unmount()
+})
+
+test('a worker back from a planned task sits In review until the orca accepts it', async ($, on) => {
+  const back = fact('a1', 'Build the parser', { state: 'done', endedAt: NOW - MIN })
+  seed(on, { score: SCORE, facts: [back] })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const t = await texts(pane)
+  expect(t.slice(0, 3)).toEqual(['Ship the parser', '0 of 2', 'In review: Build the parser'])
+  expect(t.indexOf('In review')).toBeGreaterThan(-1)
+  expect(t.indexOf('In review')).toBeLessThan(t.indexOf('Up next'))
+  const scene = (await pane.findAll({ type: 'Svg' })).find(e => String(e.props.alt).startsWith('Stage:'))
+  expect(String(scene?.props.alt)).toContain('1 in review')
+  await pane.unmount()
+})
+
+test('once the orca accepts it, the task counts and the sentence moves on to what is next', async ($, on) => {
+  const back = fact('a1', 'Build the parser', { state: 'done', endedAt: NOW - MIN })
+  const accepted = { ...SCORE, tasks: SCORE.tasks.map((x, i) => (i === 0 ? { ...x, isAccepted: true } : x)) }
+  seed(on, { score: accepted, facts: [back] })
+  const after = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const u = await texts(after)
+  expect(u.slice(0, 3)).toEqual(['Ship the parser', '1 of 2', 'Up next: Write the docs'])
+  expect(u.includes('In review')).toBe(false)
+  await after.unmount()
 })
 
 test('finished work folds into one line; Show unfolds it, Hide folds it again', async ($, on) => {
@@ -251,7 +292,7 @@ test('past 40 rows the sections still count everyone', async ($, on) => {
 })
 
 test('before anything plays the orca stands ready on the stage, without the done tick', async ($, on) => {
-  seed(on, { score: { ...SCORE, accepted: 0 }, facts: [] })
+  seed(on, { score: SCORE, facts: [] })
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const scene = (await pane.findAll({ type: 'Svg' })).find(e => String(e.props.alt).startsWith('Stage:'))
   const orca = String(scene?.props.source).match(/<g class="c-orca([^"]*)"([^>]*)>([\s\S]*?)<\/svg>/)
