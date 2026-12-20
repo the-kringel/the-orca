@@ -11,7 +11,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Folds, MainTask, Pane } from '../types'
-import { creatureSvg, sceneSvg } from './art.mjs'
+import { creatureSvg, ledgerSvg, sceneSvg } from './art.mjs'
 import { CAST } from './cast.mjs'
 import type { CastId } from './cast.mjs'
 import { buildStage } from './stage.mjs'
@@ -74,7 +74,7 @@ async function mcpJson($: EngineInterface, server: string, tool: string, args: R
 // ---------------------------------------------------------------------------
 // The score: the orca's plan
 
-type ScoreInput = { title?: unknown; phase?: unknown; tasks?: unknown; accepted?: unknown; finished?: unknown }
+type ScoreInput = { title?: unknown; phase?: unknown; tasks?: unknown; accepted?: unknown; playing?: unknown; finished?: unknown }
 
 const taskOf = (raw: unknown): ScoreTask | undefined => {
   const t = (raw ?? {}) as Record<string, unknown>
@@ -88,36 +88,89 @@ const taskOf = (raw: unknown): ScoreTask | undefined => {
   return { title: clip(title, MAX_TITLE), player, kind, ...(after.length ? { after } : {}) }
 }
 
+/** Task numbers from 1, as a list; an older playbook's bare count `n` means tasks 1 to n. */
+const taskNos = (v: unknown, size: number): Set<number> | undefined => {
+  if (Array.isArray(v)) return new Set(v.filter((n): n is number => Number.isInteger(n) && n > 0 && n <= size))
+  const n = num(v)
+  return n === undefined ? undefined : new Set(Array.from({ length: Math.min(size, Math.max(0, Math.round(n))) }, (_, i) => i + 1))
+}
+
+/** A new plan keeps what each task it still holds had: accepted, or played by the orca. */
+const carryOver = (prev: ScoreTask[], next: ScoreTask[]): ScoreTask[] => {
+  const used = new Set<number>()
+  return next.map(t => {
+    const i = prev.findIndex((p, j) => !used.has(j) && p.title === t.title)
+    if (i < 0) return t
+    used.add(i)
+    const p = prev[i]!
+    return { ...t, ...(p.isAccepted ? { isAccepted: true } : p.orcaSince !== undefined ? { orcaSince: p.orcaSince } : {}) }
+  })
+}
+
+/** A score stored by v0.3 or earlier kept a bare `accepted` count: it becomes tasks 1 to n. */
+const normScore = (s: Score | null): Score | null => {
+  const legacy = (s as (Score & { accepted?: unknown }) | null)?.accepted
+  if (!s || legacy === undefined) return s
+  const { accepted: _, ...rest } = s as Score & { accepted?: unknown }
+  const nos = taskNos(legacy, s.tasks.length) ?? new Set<number>()
+  return { ...rest, tasks: s.tasks.map((t, i) => (nos.has(i + 1) ? { ...t, isAccepted: true } : t)) }
+}
+
 /**
- * After a finished flow any call starts a new one. In an open flow a new title renames it, keeping
- * what was accepted and who played, unless the same call brings a plan that shares no task with
- * the current one: that is a new flow. Fields left out keep their value.
+ * After a finished flow a call with a title or a plan starts a new one. In an open flow a new title
+ * renames it, keeping what was accepted and who played, unless the same call brings a plan that
+ * shares no task with the current one: that is a new flow. Fields left out keep their value.
+ * `playing` names every task the orca plays itself now; `accepted` adds to the accepted tasks.
  */
-const mergeScore = (prev: Score | null, input: ScoreInput, at = 0): { score: Score; isNew: boolean } => {
+const mergeScore = (stored: Score | null, input: ScoreInput, at = 0): { score: Score; isNew: boolean } => {
+  const prev = normScore(stored)
   const title = str(input.title)
   const tasks = Array.isArray(input.tasks) ? input.tasks.slice(0, MAX_TASKS).map(taskOf).filter((t): t is ScoreTask => !!t) : undefined
   const isRenamed = !!prev && title !== undefined && clip(title, MAX_TITLE) !== prev.title
   const isOtherPlan = !!prev && tasks !== undefined && !tasks.some(t => prev.tasks.some(p => p.title === t.title))
-  const isNew = !prev || prev.isFinished || (isRenamed && isOtherPlan)
-  let s: Score = isNew || !prev ? { title: clip(title ?? 'Flow', MAX_TITLE), phase: 'plan', tasks: [], accepted: 0, isFinished: false, startedAt: at } : { ...prev }
+  const isNew = !prev || (prev.isFinished && (title !== undefined || tasks !== undefined)) || (isRenamed && isOtherPlan)
+  let s: Score = isNew || !prev ? { title: clip(title ?? 'Flow', MAX_TITLE), phase: 'plan', tasks: [], isFinished: false, startedAt: at } : { ...prev }
   if (isRenamed && !isNew && title !== undefined) s = { ...s, title: clip(title, MAX_TITLE) }
   if (PHASES.includes(input.phase as Phase)) s = { ...s, phase: input.phase as Phase }
-  if (tasks) s = { ...s, tasks }
-  const accepted = num(input.accepted)
-  if (accepted !== undefined) s = { ...s, accepted: Math.max(0, Math.round(accepted)) }
-  if (input.finished === true) s = { ...s, isFinished: true, phase: 'close' }
+  if (tasks) s = { ...s, tasks: isNew ? tasks : carryOver(s.tasks, tasks) }
+  const playing = taskNos(input.playing, s.tasks.length)
+  if (playing) {
+    s = {
+      ...s,
+      tasks: s.tasks.map((t, i) => {
+        if (playing.has(i + 1) && !t.isAccepted) return { ...t, orcaSince: t.orcaSince ?? at }
+        const { orcaSince: _, ...rest } = t
+        return rest
+      }),
+    }
+  }
+  const accepted = taskNos(input.accepted, s.tasks.length)
+  if (accepted?.size) {
+    s = {
+      ...s,
+      tasks: s.tasks.map((t, i) => {
+        if (!accepted.has(i + 1)) return t
+        const { orcaSince: _, ...rest } = t
+        return { ...rest, isAccepted: true }
+      }),
+    }
+  }
+  if (input.finished === true) s = { ...s, isFinished: true, phase: 'close', endedAt: prev?.isFinished && !isNew ? (prev.endedAt ?? at) : at }
   return { score: s, isNew }
 }
 
-const SCORE_FIELDS = ['title', 'phase', 'tasks', 'accepted', 'finished'] as const
+const SCORE_FIELDS = ['title', 'phase', 'tasks', 'accepted', 'playing', 'finished'] as const
 
-/** The score as the orca reads it back: the headline, then one line per task with its seat and its state on the stage. */
+const acceptedOf = (score: Score): string => `${score.tasks.filter(t => t.isAccepted).length} of ${score.tasks.length} accepted`
+
+/** The score as the orca reads it back: the headline, then one line per task with its seat, its worker and its state on the stage. */
 const scoreText = (score: Score | null, stage?: Stage): string => {
   if (!score) return 'No flow yet: call score with title, phase and tasks.'
-  const head = `${score.title} · ${score.isFinished ? 'finished' : score.phase} · ${score.accepted}/${score.tasks.length} accepted`
+  const head = `${score.title} · ${score.isFinished ? 'finished' : score.phase} · ${acceptedOf(score)}`
   const lines = score.tasks.map((t, i) => {
     const row = stage?.rows.find(r => r.taskNo === i + 1)
-    return [`${i + 1}. ${t.title}`, t.player, t.kind, t.after?.length ? `after ${t.after.join(', ')}` : undefined, row ? STATE_WORD[row.state] : 'planned']
+    const state = t.isAccepted ? 'accepted' : t.orcaSince !== undefined ? 'the orca plays it' : row ? STATE_WORD[row.state] : 'planned'
+    return [`${i + 1}. ${t.title}`, t.player, t.kind, t.after?.length ? `after ${t.after.join(', ')}` : undefined, state, row && row.kind !== 'planned' ? `worker ${row.id}` : undefined]
       .filter(Boolean)
       .join(' · ')
   })
@@ -447,14 +500,16 @@ const SMALL_PX = 24
 const SCENE_PX = 560
 const HEAD_BAR_PX = 240
 const WAIT_TINT = '#f5a52414'
-const CHIP_TEXT = '#9cc3f5'
-const CHIP_FILL = '#2e3b52'
-const BAR_PX = 8
+const BAR_PX = 10
 const MAX_ROWS = 40
-const STATE_WORD: Record<PlayerState, string> = { planned: 'planned', playing: 'playing', waiting: 'needs you', done: 'done', failed: 'failed' }
-const STATE_COLOR: Record<PlayerState, string> = { planned: '#888780', playing: '#378add', waiting: '#ef9f27', done: '#1d9e75', failed: '#e24b4a' }
-const STATE_GLYPH: Record<PlayerState, string> = { planned: '○', playing: '♪', waiting: '◆', done: '✓', failed: '✗' }
-const BAR_ORDER: readonly PlayerState[] = ['done', 'failed', 'waiting', 'playing', 'planned']
+/** Past this many tasks the glyph bar draws one run per state instead of one square per task. */
+const GLYPH_TASKS = 24
+const STATE_WORD: Record<PlayerState, string> = { planned: 'planned', playing: 'playing', waiting: 'needs you', review: 'in review', done: 'done', failed: 'failed' }
+const STATE_COLOR: Record<PlayerState, string> = { planned: '#888780', playing: '#378add', waiting: '#ef9f27', review: '#1d9e75', done: '#1d9e75', failed: '#e24b4a' }
+const STATE_GLYPH: Record<PlayerState, string> = { planned: '○', playing: '♪', waiting: '◆', review: '◐', done: '✓', failed: '✗' }
+/** The bar's squares where no picture draws: filled when accepted or live, hatched in review, hollow to come. */
+const BAR_GLYPH: Record<PlayerState, string> = { planned: '□', playing: '■', waiting: '■', review: '▨', done: '■', failed: '■' }
+const BAR_ORDER: readonly PlayerState[] = ['done', 'review', 'failed', 'waiting', 'playing', 'planned']
 const TASK_GLYPH: Record<string, string> = { completed: '☑', in_progress: '▶', pending: '☐' }
 
 type Action = 'go' | 'open' | 'stop'
@@ -494,39 +549,20 @@ const metaOf = (r: Row, now: number): string =>
     .filter(Boolean)
     .join(' · ')
 
-const tallyOf = (s: Stage): string =>
-  [
-    `♪ ${s.counts.playing} playing`,
-    s.counts.waiting ? `✋ ${s.counts.waiting} ${s.counts.waiting === 1 ? 'needs' : 'need'} you` : undefined,
-    `✓ ${s.counts.accepted}/${s.counts.total}`,
-    s.counts.failed ? `✗ ${s.counts.failed} failed` : undefined,
-    s.costUsd ? `≈$${s.costUsd.toFixed(2)}` : undefined,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-
-/** The bar where no picture draws: one run of squares per state, in the bar's order. */
-const glyphSegments = (s: Stage): { state: PlayerState; text: string }[] =>
-  BAR_ORDER.flatMap(state => {
-    const n = s.bar.filter(b => b.state === state).length
-    return n ? [{ state, text: '■'.repeat(Math.max(1, Math.round((n / s.bar.length) * 16))) }] : []
-  })
+/** The bar where no picture draws: one square per task in plan order, or past GLYPH_TASKS one run per state. */
+const glyphSegments = (s: Stage): { key: string; state: PlayerState; text: string }[] =>
+  s.bar.length <= GLYPH_TASKS
+    ? s.bar.map((b, i) => ({ key: `bar-${i}`, state: b.state, text: BAR_GLYPH[b.state] }))
+    : BAR_ORDER.flatMap(state => {
+        const n = s.bar.filter(b => b.state === state).length
+        return n ? [{ key: `bar-${state}`, state, text: BAR_GLYPH[state].repeat(Math.max(1, Math.round((n / s.bar.length) * GLYPH_TASKS))) }] : []
+      })
 
 /** The few tasks around the one in progress. */
 const windowOf = (tasks: MainTask[], size = 8): MainTask[] => {
   const at = Math.max(0, tasks.findIndex(t => t.status === 'in_progress'))
   const from = Math.max(0, Math.min(at - 2, tasks.length - size))
   return tasks.slice(from, from + size)
-}
-
-const barSvg = (bar: Stage['bar'], width: number): string => {
-  const n = Math.max(1, bar.length)
-  const gap = width / n > 6 ? 2 : 0
-  const w = (width - gap * (n - 1)) / n
-  const rects = bar
-    .map((b, i) => `<rect x="${(i * (w + gap)).toFixed(1)}" y="0" width="${Math.max(1, w).toFixed(1)}" height="${BAR_PX}" rx="2" fill="${STATE_COLOR[b.state]}"/>`)
-    .join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${BAR_PX}" width="${width}" height="${BAR_PX}">${rects}</svg>`
 }
 
 /** Rows whose Stop was refused: Stop stays off them until the next reload. */
@@ -587,11 +623,12 @@ export const register: Register = (on, options) => {
       name: 'score',
       description:
         "The orca's score: report the /orca flow's plan to the stage. Call it after presenting the plan " +
-        '(title, phase, tasks), each time a task is accepted (accepted), when the phase changes or the plan changes (tasks), ' +
-        'and once at the end with finished: true. Fields left out keep their value. A new title renames the flow; a new title ' +
-        'with a plan that shares no task starts a new flow, as does any call after finished. With no fields it reads the plan back. ' +
-        "Each task's title must equal the Agent description, the session title or the Gemini --title it is run with. " +
-        'For the main session only: a call from a worker is ignored.',
+        '(title, phase, tasks), each time you accept a task after review (accepted: [its number]), when you start or stop ' +
+        'playing a task yourself (playing: the numbers of every task you play now; [] when none), when the phase or the plan ' +
+        'changes (tasks), and once at the end with finished: true. Fields left out keep their value. A new title renames the flow; ' +
+        'a new title with a plan that shares no task starts a new flow, as does a title or a plan after finished. With no fields ' +
+        "it reads the plan back. Each task's title must equal the Agent description, the session title or the Gemini --title " +
+        'it is run with; player orca marks a task you play yourself. For the main session only: a call from a worker is ignored.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -605,14 +642,15 @@ export const register: Register = (on, options) => {
               type: 'object',
               properties: {
                 title: { type: 'string', description: 'A few words; reused verbatim as the worker title.' },
-                player: { type: 'string', enum: Object.keys(CAST), description: 'The seat that plays it.' },
+                player: { type: 'string', enum: Object.keys(CAST), description: 'The seat that plays it; orca for a task you play yourself.' },
                 kind: { type: 'string', enum: [...KINDS], description: 'Left out: a subagent, or the Gemini kind for Gemini seats.' },
                 after: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the tasks this one waits for.' },
               },
               required: ['title', 'player'],
             },
           },
-          accepted: { type: 'integer', minimum: 0, description: 'Tasks accepted after review so far.' },
+          accepted: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'Numbers of the tasks you just accepted after review; they add to those accepted before.' },
+          playing: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'Numbers of every task you play yourself now (the live check, a takeover); [] when none.' },
           finished: { type: 'boolean', description: 'True once the flow is closed.' },
         },
       },
@@ -657,17 +695,18 @@ export const register: Register = (on, options) => {
     // No fields: the plan read back, with each task's state on the stage (after a compaction, say).
     if (SCORE_FIELDS.every(k => input[k] === undefined)) {
       const now = await $.clock.now()
-      const score = await read($, scoreAtom)
+      const score = normScore(await read($, scoreAtom))
       return { result: scoreText(score, score ? buildStage({ now, score, facts: await read($, factsAtom) }) : undefined) }
     }
     const { score, isNew } = mergeScore(await read($, scoreAtom), input, await $.clock.now())
     await update($, scoreAtom, () => score)
     if (isNew) {
-      // A new flow starts with a clean stage: the stage leaves out what finished before score.startedAt.
+      // A new flow starts with a clean stage: the stage leaves out what finished before score.startedAt, and folds close.
       await update($, paneAtom, () => ({ isOpen: true, isClosedByUser: false }))
+      await update($, foldsAtom, () => ({ isDoneOpen: false, isMainOpen: false }))
       await $.ui.open({ id: PANE, title: 'Stage' }).catch(() => undefined)
     }
-    return { result: `ok: ${score.title} · ${score.phase} · ${score.accepted}/${score.tasks.length} accepted${score.isFinished ? ' · finished' : ''}` }
+    return { result: `ok: ${score.title} · ${score.phase} · ${acceptedOf(score)}${score.isFinished ? ' · finished' : ''}` }
   })
 
   // Every call: what a worker is doing, the main session's task list, and the end of a wait.
@@ -738,7 +777,7 @@ export const register: Register = (on, options) => {
     const { Box, Text, Button } = ui
     const Svg = e.surface !== 'terminal' && 'Svg' in ui ? ui.Svg : undefined
     const isTerminal = e.surface === 'terminal'
-    const score = await read($, scoreAtom)
+    const score = normScore(await read($, scoreAtom))
     // Reading the poll's clock makes the stage redraw as time passes: ages and ⚠ move on with no new facts.
     const now = Math.max(await read($, nowAtom), await $.clock.now())
     const stage = buildStage({ now, score, facts: await read($, factsAtom) })
@@ -753,7 +792,7 @@ export const register: Register = (on, options) => {
     if (e.props.placement === 'widget') {
       return (
         <Box flexDirection="column">
-          <Text wrap="truncate-end">{stage.headline}</Text>
+          <Text wrap="truncate-end">{stage.headline || 'Nothing on stage yet'}</Text>
           {stage.rows
             .filter(r => r.state === 'waiting')
             .map(r => (
@@ -771,10 +810,10 @@ export const register: Register = (on, options) => {
     const folds = await read($, foldsAtom)
     const shown = stage.rows.slice(0, MAX_ROWS)
     const inSection = (s: PlayerState) => shown.filter(r => r.state === s)
-    // The orca conducts while anything plays, raises its hand for its own wait, stands ready before the first player, and wears the done tick at the end.
+    // The orca conducts while anything plays or waits for its review, raises its hand for its own wait, stands ready before the first player, and wears the done tick at the end.
     const conductor: PlayerState = stage.rows.some(r => r.id === 'main' && r.state === 'waiting')
       ? 'waiting'
-      : c.playing || c.waiting
+      : c.playing || c.waiting || c.review
         ? 'playing'
         : c.planned && !score?.isFinished
           ? 'planned'
@@ -856,7 +895,7 @@ export const register: Register = (on, options) => {
         .join(' · ')
 
     const waiting = inSection('waiting'), playing = inSection('playing'), failed = inSection('failed')
-    const planned = inSection('planned'), done = inSection('done')
+    const review = inSection('review'), planned = inSection('planned'), done = inSection('done')
     // The heads and the folded line count everyone, also past the rows shown.
     const allDone = stage.rows.filter(r => r.state === 'done')
     const doneCost = allDone.reduce((s, r) => s + (r.costUsd ?? 0), 0)
@@ -866,7 +905,12 @@ export const register: Register = (on, options) => {
     const current = mainTasks.find(t => t.status === 'in_progress') ?? mainTasks.find(t => t.status !== 'completed')
     const mainDone = mainTasks.filter(t => t.status === 'completed').length
     const players = stage.rows.filter(r => r.id !== 'main').map(r => ({ cast: r.cast, state: r.state, no: r.taskNo }))
-    const sceneAlt = `Stage: ${c.playing} playing, ${c.waiting} ${c.waiting === 1 ? 'needs' : 'need'} you, ${c.planned} up next, ${c.done} done${c.failed ? `, ${c.failed} failed` : ''}`
+    const sceneAlt = `Stage: ${c.playing} playing, ${c.waiting} ${c.waiting === 1 ? 'needs' : 'need'} you, ${c.review ? `${c.review} in review, ` : ''}${c.planned} up next, ${c.done} done${c.failed ? `, ${c.failed} failed` : ''}`
+    // The one sentence under the bar: amber when someone needs the person, red when something failed; with Go there for a waiting worker.
+    const sayRow = stage.say.rowId ? stage.rows.find(r => r.id === stage.say.rowId) : undefined
+    const sayGo = stage.say.state === 'waiting' && sayRow && actionsOf(sayRow).includes('go') ? sayRow : undefined
+    const sayLook = stage.say.state === 'waiting' || stage.say.state === 'failed' ? { color: STATE_COLOR[stage.say.state] } : { dimColor: true }
+    const ledger = `${c.accepted} of ${c.total}`
 
     return (
       <Box flexDirection="column" gap={1}>
@@ -876,21 +920,29 @@ export const register: Register = (on, options) => {
           )}
           <Box flexDirection="column" flexGrow={1}>
             <Box flexDirection="row" gap={1} alignItems="center">
-              <Text weight="semibold" wrap="truncate-end">{score ? score.title : 'The Orca'}</Text>
-              {score &&
-                (isTerminal ? (
-                  <Text dimColor>{`· ${score.isFinished ? 'finished' : score.phase}`}</Text>
-                ) : (
-                  <Text size="caption" color={CHIP_TEXT} backgroundColor={CHIP_FILL}>{` ${score.isFinished ? 'finished' : score.phase} `}</Text>
-                ))}
+              <Box flexGrow={1}>
+                <Text weight="semibold" wrap="truncate-end">{score ? score.title : 'The Orca'}</Text>
+              </Box>
+              {c.total > 0 && <Text dimColor>{ledger}</Text>}
             </Box>
-            {stage.bar.length > 0 && (
+            {stage.bar.length > 0 &&
+              (Svg ? (
+                <Svg source={ledgerSvg(stage.bar.map(b => b.state), HEAD_BAR_PX, BAR_PX)} alt={`${ledger} accepted${c.review ? `, ${c.review} in review` : ''}`} width={HEAD_BAR_PX} height={BAR_PX} />
+              ) : (
+                <Box flexDirection="row">
+                  {glyphSegments(stage).map(g => (
+                    <Text key={g.key} color={STATE_COLOR[g.state]}>{g.text}</Text>
+                  ))}
+                </Box>
+              ))}
+            {stage.say.text && (
               <Box flexDirection="row" gap={1} alignItems="center">
-                {Svg ? <Svg source={barSvg(stage.bar, HEAD_BAR_PX)} alt={`${c.accepted} of ${c.total} accepted`} width={HEAD_BAR_PX} height={BAR_PX} /> : <Box flexDirection="row">{glyphSegments(stage).map(g => <Text key={`bar-${g.state}`} color={STATE_COLOR[g.state]}>{g.text}</Text>)}</Box>}
-                <Text dimColor size="footnote">{`${c.accepted} of ${c.total} accepted`}</Text>
+                <Box flexGrow={1}>
+                  <Text {...sayLook} wrap="truncate-end">{stage.say.text}</Text>
+                </Box>
+                {sayGo && <Button key={`say-go-${sayGo.id}`} label={ACTION_LABEL.go} variant="primary" onPress={() => void act($, 'go', sayGo)} />}
               </Box>
             )}
-            <Text dimColor size="footnote" wrap="truncate-end">{tallyOf(stage)}</Text>
           </Box>
         </Box>
         {Svg && isRoomy && stage.rows.length > 0 && <Svg source={sceneSvg(conductor, players, SCENE_PX)} alt={sceneAlt} />}
@@ -929,6 +981,8 @@ export const register: Register = (on, options) => {
             {failed.map(fullRow)}
           </Box>
         )}
+        {review.length > 0 && head('review', 'In review', c.review)}
+        {review.length > 0 && <Box flexDirection="column">{review.map(r => shortRow(r, doneMeta(r)))}</Box>}
         {planned.length > 0 && head('planned', 'Up next', c.planned)}
         {planned.length > 0 && <Box flexDirection="column">{planned.map(r => shortRow(r, nextMeta(r)))}</Box>}
         {done.length > 0 && head('done', 'Done', c.done)}

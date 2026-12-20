@@ -76,7 +76,8 @@ test('the score tool sets the plan, opens the stage and keeps its input in bound
   await $.tool.call({ tool: SCORE, title: 'Ship it', tasks } as never)
 
   const score = s.state<Score>('score')
-  expect(score).toMatchObject({ title: 'Ship it', phase: 'plan', accepted: 0, isFinished: false })
+  expect(score).toMatchObject({ title: 'Ship it', phase: 'plan', isFinished: false })
+  expect(score.tasks.some(t => t.isAccepted)).toBe(false)
   expect(score.tasks).toHaveLength(200)
   expect(score.tasks[0]?.title).toHaveLength(120)
   expect(score.tasks[1]).toEqual({ title: 'Task 1', player: 'pirate', kind: 'subagent' })
@@ -85,12 +86,16 @@ test('the score tool sets the plan, opens the stage and keeps its input in bound
   expect(score.tasks[4]).toEqual({ title: 'Task 4', player: 'chef', kind: 'session', after: [1, 2] })
   expect(opened).toContain('the-orca-stage')
 
-  await $.tool.call({ tool: SCORE, accepted: 3 } as never)
-  expect(s.state<Score>('score')).toMatchObject({ title: 'Ship it', phase: 'plan', accepted: 3, isFinished: false })
+  // Acceptance is per task and adds up; numbers past the plan are dropped.
+  await $.tool.call({ tool: SCORE, accepted: [1, 3] } as never)
+  await $.tool.call({ tool: SCORE, accepted: [2, 999] } as never)
+  const accepted = s.state<Score>('score').tasks.flatMap((t, i) => (t.isAccepted ? [i + 1] : []))
+  expect(accepted).toEqual([1, 2, 3])
+  expect(s.state<Score>('score')).toMatchObject({ title: 'Ship it', phase: 'plan', isFinished: false })
   expect(s.state<Score>('score').tasks).toHaveLength(200)
 
   await $.tool.call({ tool: SCORE, finished: true } as never)
-  expect(s.state<Score>('score')).toMatchObject({ isFinished: true, phase: 'close', accepted: 3 })
+  expect(s.state<Score>('score')).toMatchObject({ isFinished: true, phase: 'close', endedAt: NOW })
 })
 
 test('a subagent cannot change the score', async ($, on) => {
@@ -102,19 +107,53 @@ test('a subagent cannot change the score', async ($, on) => {
   expect(s.state<Score>('score').title).toBe('Ship it')
 })
 
-test('a new title renames the open flow and keeps its count; a new title with an unrelated plan starts a new flow', () => {
+const acceptedNos = (score: Score) => score.tasks.flatMap((t, i) => (t.isAccepted ? [i + 1] : []))
+
+test('a new title renames the open flow and keeps what was accepted; a new title with an unrelated plan starts a new flow', () => {
   const plan = [{ title: 'A', player: 'chef' }, { title: 'B', player: 'racer' }]
-  const first = _internal.mergeScore(null, { title: 'Freilicht v1', phase: 'play', tasks: plan, accepted: 1 }, NOW).score
+  const first = _internal.mergeScore(null, { title: 'Freilicht v1', phase: 'play', tasks: plan, accepted: [1] }, NOW).score
   const renamed = _internal.mergeScore(first, { title: 'Fernlicht v1' }, NOW + MIN)
   expect(renamed.isNew).toBe(false)
-  expect(renamed.score).toMatchObject({ title: 'Fernlicht v1', phase: 'play', accepted: 1, startedAt: NOW })
+  expect(renamed.score).toMatchObject({ title: 'Fernlicht v1', phase: 'play', startedAt: NOW })
   expect(renamed.score.tasks.map(t => t.title)).toEqual(['A', 'B'])
-  const replanned = _internal.mergeScore(first, { title: 'Fernlicht v1', tasks: [...plan, { title: 'C', player: 'chef' }] }, NOW + MIN)
-  expect([replanned.isNew, replanned.score.accepted, replanned.score.tasks.length]).toEqual([false, 1, 3])
+  expect(acceptedNos(renamed.score)).toEqual([1])
   const other = _internal.mergeScore(first, { title: 'Something else', tasks: [{ title: 'Z', player: 'chef' }] }, NOW + MIN)
-  expect([other.isNew, other.score.accepted, other.score.startedAt]).toEqual([true, 0, NOW + MIN])
+  expect([other.isNew, acceptedNos(other.score), other.score.startedAt]).toEqual([true, [], NOW + MIN])
   const after = _internal.mergeScore({ ...first, isFinished: true }, { title: 'Freilicht v1', tasks: plan }, NOW + MIN)
-  expect([after.isNew, after.score.isFinished]).toEqual([true, false])
+  expect([after.isNew, after.score.isFinished, acceptedNos(after.score)]).toEqual([true, false, []])
+})
+
+test('a new plan keeps acceptance only for the tasks it still holds, wherever they move', () => {
+  const first = _internal.mergeScore(null, { title: 'F', tasks: [{ title: 'A', player: 'chef' }, { title: 'B', player: 'chef' }], accepted: [1, 2] }, NOW).score
+  const replanned = _internal.mergeScore(first, { tasks: [{ title: 'C', player: 'chef' }, { title: 'B', player: 'chef' }, { title: 'D', player: 'chef' }] }, NOW + MIN)
+  expect([replanned.isNew, acceptedNos(replanned.score)]).toEqual([false, [2]])
+})
+
+test('the orca marks the tasks it plays itself; accepting one ends its play', () => {
+  const first = _internal.mergeScore(null, { title: 'F', tasks: [{ title: 'Build', player: 'chef' }, { title: 'Live check', player: 'orca' }] }, NOW).score
+  const playing = _internal.mergeScore(first, { playing: [2] }, NOW + MIN).score
+  expect(playing.tasks[1]).toMatchObject({ player: 'orca', orcaSince: NOW + MIN })
+  // A later call naming it again keeps the time it began; one that leaves it out stops it.
+  expect(_internal.mergeScore(playing, { playing: [2] }, NOW + 5 * MIN).score.tasks[1]?.orcaSince).toBe(NOW + MIN)
+  expect(_internal.mergeScore(playing, { playing: [] }, NOW + 5 * MIN).score.tasks[1]?.orcaSince).toBeUndefined()
+  const accepted = _internal.mergeScore(playing, { accepted: [2] }, NOW + 6 * MIN).score.tasks[1]
+  expect([accepted?.isAccepted, accepted?.orcaSince]).toEqual([true, undefined])
+})
+
+test('after finished, only a title or a plan starts a new flow; a stray call keeps the closed one', () => {
+  const closed = _internal.mergeScore(_internal.mergeScore(null, { title: 'F', tasks: [{ title: 'A', player: 'chef' }] }, NOW).score, { finished: true }, NOW + MIN).score
+  const stray = _internal.mergeScore(closed, { phase: 'close' }, NOW + 2 * MIN)
+  expect([stray.isNew, stray.score.title, stray.score.isFinished, stray.score.endedAt]).toEqual([false, 'F', true, NOW + MIN])
+  expect(_internal.mergeScore(closed, { finished: true }, NOW + 3 * MIN).score.endedAt).toBe(NOW + MIN)
+})
+
+test('a score stored by an older version, with a bare accepted count, reads as accepted tasks', () => {
+  const legacy = { title: 'F', phase: 'play', tasks: [{ title: 'A', player: 'chef', kind: 'subagent' }, { title: 'B', player: 'chef', kind: 'subagent' }], accepted: 1, isFinished: false } as unknown as Score
+  const next = _internal.mergeScore(legacy, { phase: 'review' }, NOW).score
+  expect(acceptedNos(next)).toEqual([1])
+  expect('accepted' in next).toBe(false)
+  // An older playbook's count still lands on tasks 1 to n.
+  expect(acceptedNos(_internal.mergeScore(next, { accepted: 2 }, NOW).score)).toEqual([1, 2])
 })
 
 test('the score tool with no fields reads the plan back with each task\'s state', async ($, on) => {
@@ -123,10 +162,12 @@ test('the score tool with no fields reads the plan back with each task\'s state'
   await start($)
   const empty = await $.tool.call({ tool: SCORE } as never)
   expect(JSON.stringify(empty)).toContain('No flow yet')
-  await $.tool.call({ tool: SCORE, title: 'Ship it', phase: 'play', tasks: [{ title: 'A', player: 'racer' }, { title: 'B', player: 'chef', after: [1] }], accepted: 1 } as never)
+  await $.tool.call({ tool: SCORE, title: 'Ship it', phase: 'play', tasks: [{ title: 'A', player: 'racer' }, { title: 'B', player: 'chef', after: [1] }, { title: 'C', player: 'orca' }], accepted: [1], playing: [3] } as never)
   await s.clock.advance(2000)
   const r = (await $.tool.call({ tool: SCORE } as never)) as { result: string }
-  expect(r.result).toBe('Ship it · play · 1/2 accepted\n1. A · racer · subagent · planned\n2. B · chef · subagent · after 1 · playing')
+  expect(r.result).toBe(
+    'Ship it · play · 1 of 3 accepted\n1. A · racer · subagent · accepted\n2. B · chef · subagent · after 1 · playing · worker a1\n3. C · orca · subagent · the orca plays it',
+  )
   expect(s.state<Score>('score').title).toBe('Ship it')
 })
 

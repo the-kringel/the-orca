@@ -26,11 +26,16 @@ export type Row = {
 export type Stage = {
   rows: Row[]
   bar: { state: PlayerState; title: string }[]
-  counts: { playing: number; waiting: number; done: number; failed: number; planned: number; total: number; accepted: number }
+  /** With a plan, `total` and `accepted` count its tasks; with none, the workers. */
+  counts: { playing: number; waiting: number; review: number; done: number; failed: number; planned: number; total: number; accepted: number }
+  /** What matters now, in one sentence, the state that colours it and the row it names. */
+  say: { text: string; state: PlayerState; rowId?: string }
+  /** `say` plus `accepted of total`, for the widget and alt text. */
   headline: string
   costUsd: number
 }
 
 export const STALL_MS: number
 export const MAX_ART: number
+export function ageOf(ms: number): string
 export function buildStage(input: { now: number; score: Score | null; facts: Fact[] }): Stage

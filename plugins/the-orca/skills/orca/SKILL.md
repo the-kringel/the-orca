@@ -16,9 +16,10 @@ Task from the user: $ARGUMENTS
 - Whatever model and effort this session runs on is the user's choice; do not try to check it.
 - The Claude seats are this plugin's agents `racer`, `chef`, `engineer`, `detective` and `astronaut` (the Agent tool may list them as `the-orca:chef` and so on). If it lists none of them, stop and tell the user.
 - **The score** is the tool `mcp__the-orca__score` (if deferred, load it with ToolSearch `select:mcp__the-orca__score`). Call it:
-  - after presenting the plan: `title`, `phase` (`plan`; `design` during section 2; `play` once delegating), `tasks` in plan order as `[{ title, player, kind, after }]`: `player` a seat id (`racer` … `astronaut`, `neon-low` … `neon-xhigh`, `painter`), `kind` `subagent`, `session`, `gemini` or `painter`, `after` the numbers of the tasks it waits for;
-  - each time a task is accepted: `accepted` (accepted so far), with `phase: "review"` while reviewing;
-  - when the plan changes: the new `tasks` (a new `title` alone renames the flow and keeps its count);
+  - after presenting the plan: `title`, `phase` (`plan`; `design` during section 2; `play` once delegating), `tasks` in plan order as `[{ title, player, kind, after }]`: `player` a seat id (`racer` … `astronaut`, `neon-low` … `neon-xhigh`, `painter`, or `orca` for a task you play yourself, like the live check), `kind` `subagent`, `session`, `gemini` or `painter`, `after` the numbers of the tasks it waits for;
+  - each time you accept a task after review: `accepted: [its number]`; a worker that is back shows "in review" until then;
+  - when you start or stop playing a task yourself (the live check, a takeover): `playing` with the numbers of every task you play now, `[]` when none;
+  - when the plan changes: the new `tasks` (a task that keeps its title keeps its acceptance; a new `title` alone renames the flow);
   - with no fields after a compaction or whenever you lose track: it reads the plan back with each task's state;
   - once at close: `finished: true`.
 - **Titles are join keys:** pass each task title verbatim as the Agent `description`, the session `title` or the Gemini `--title`, in a return round too. Never put a seat, model or effort in a title. The flow title says what is being built, without names that are not decided yet.
